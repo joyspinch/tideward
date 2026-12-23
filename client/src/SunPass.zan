@@ -1,0 +1,100 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Graphics.Gpu;
+using Zan.Game.Render3D;
+
+// Single sun, vertex tint, diffuse texture and a single orthographic shadow map.
+// Keep all access to Zan.Game.Gui's GPU internals inside this adapter.
+public class SunPass {
+    static ulong epoch;
+    static uint program;
+    static bool attempted;
+    static int mvp;
+    static int model;
+    static int lightVp;
+    static int direction;
+    static int sun;
+    static int fill;
+    // Match the desktop non-PBR kernel, including its two-texel step on a 2048 map.
+    static string Fragment(){
+        return "#version 330 core\n"
+            + "in vec2 v_uv; in vec3 v_normal; in vec4 v_color; in vec4 v_light_pos;\n"
+            + "uniform sampler2D albedo, depthMap; uniform vec3 direction, sun, fill; out vec4 frag;\n"
+            + "void main(){\n"
+            + "    vec4 base = texture(albedo,v_uv) * v_color;\n"
+            + "    vec3 p = v_light_pos.xyz * 0.5 + 0.5;\n"
+            + "    float vis = 1.0;\n"
+            + "    if(p.x>=0.0 && p.x<=1.0 && p.y>=0.0 && p.y<=1.0 && p.z<=1.0){\n"
+            + "        float sum = 0.0;\n"
+            + "        for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){\n"
+            + "            float z = texture(depthMap,p.xy+vec2(i,j)*(1.0/1024.0)).r;\n"
+            + "            sum += p.z-0.003<=z ? 1.0 : 0.0;\n"
+            + "        }\n"
+            + "        vis = sum/9.0;\n"
+            + "    }\n"
+            + "    float lam = clamp(dot(normalize(v_normal),normalize(direction))*0.5+0.5,0.0,1.0);\n"
+            + "    frag = vec4(base.rgb*(fill+sun*lam*vis),base.a);\n"
+            + "}\n";
+    }
+    // GL names expire with the context. A failed build stays on the regular
+    // Canvas renderer until the next context, without retrying every tile.
+    static uint Build(GlApi gl){
+        if(GlBridge.IsGlesVersion(gl) || Environment.GetEnvironmentVariable("TIDE_STANDARD_GPU")=="1"){return 0u;}
+        uint id=GlBridge.GpuProgram(GameGpuShaders.GlslHeader(gl)+GameGpuShaders.VsColor(),SunPass.Fragment());
+        if(id==0u){return 0u;}
+        SunPass.mvp=GlBridge.UniformLoc(gl,id,"uMVP");SunPass.model=GlBridge.UniformLoc(gl,id,"uModel");
+        SunPass.lightVp=GlBridge.UniformLoc(gl,id,"uLightVP");SunPass.direction=GlBridge.UniformLoc(gl,id,"direction");
+        SunPass.sun=GlBridge.UniformLoc(gl,id,"sun");SunPass.fill=GlBridge.UniformLoc(gl,id,"fill");
+        int uv=GlBridge.UniformLoc(gl,id,"uUvTransform");
+        int albedo=GlBridge.UniformLoc(gl,id,"albedo");int depth=GlBridge.UniformLoc(gl,id,"depthMap");
+        if(SunPass.mvp<0 || SunPass.model<0 || SunPass.lightVp<0 || SunPass.direction<0 ||
+           SunPass.sun<0 || SunPass.fill<0 || uv<0 || albedo<0 || depth<0){gl.DeleteProgram(id);return 0u;}
+        gl.UseProgram(id);GameGpuState.CurProg=id;GameGpuFrameStats.ProgramSwitches++;
+        gl.UniformMatrix4fv(SunPass.model,1,0,GameGpuState.FloatBuf+GameGpuState.OffIdentityMat4);
+        gl.Uniform1i(albedo,0);gl.Uniform1i(depth,1);gl.Uniform4f(uv,1,1,0,0);
+        return id;
+    }
+    static bool Ready(Canvas c){
+        if(!GameGpuState.ShadowReady || GameGpuState.ShadowTex==0u || GameGpuState.CsmOn!=0 ||
+           GameGpuState.FrameSurface!=c.SurfaceId() || GameGpuState.FrameClipEmpty || GameGpuState.LightCount!=1 ||
+           GameGpuState.PointCount!=0 || GameGpuState.SpotCount!=0 || GameGpuState.HemiOn!=0 ||
+           GameGpuState.PbrOn!=0 || GameGpuState.MatMetallic!=0 || GameGpuState.MatRoughness!=1 ||
+           GameGpuState.IsVfxActive()){return false;}
+        if(!SunPass.attempted || SunPass.epoch!=GameGpuState.Epoch){
+            SunPass.epoch=GameGpuState.Epoch;SunPass.attempted=true;
+            SunPass.program=SunPass.Build(GameGpuState.Gl);
+            if(Environment.GetEnvironmentVariable("TIDE_TIMING")=="1"){
+                Console.WriteLine(SunPass.program==0u?"sun fallback":"sun ready");
+            }
+        }
+        return SunPass.program!=0u;
+    }
+    // Only world-space terrain and its alpha-blended overlays.
+    // Use the SDK binding cache so subsequent draws see the actual GL state.
+    public static int Draw(Canvas c,int key,Mat4 projection,string image){
+        if(!SunPass.Ready(c)){return c.DrawMesh3DEx(key,projection,Mat4.Identity(),-1,image);}
+        GpuMesh mesh=GameGpuResources.FindMesh(key,GameGpuState.Epoch);
+        if(mesh==null || !mesh.Colored){return c.DrawMesh3DEx(key,projection,Mat4.Identity(),-1,image);}
+        uint tex=GameGpuResources.ResolveTex(image,true);
+        if(tex==0u){return 0;}
+        GlApi gl=GameGpuState.Gl;
+        GameGpuRenderer.ApplyBlendState(gl);
+        if(GameGpuState.CurProg!=SunPass.program){
+            gl.UseProgram(SunPass.program);GameGpuState.CurProg=SunPass.program;GameGpuFrameStats.ProgramSwitches++;
+        }
+        nint fb=GameGpuState.FloatBuf;
+        gl.Uniform3fv(SunPass.direction,1,fb+GameGpuState.OffLightDir);
+        gl.Uniform3fv(SunPass.sun,1,fb+GameGpuState.OffLightColor);
+        gl.Uniform3fv(SunPass.fill,1,fb+GameGpuState.OffAmbient);
+        gl.UniformMatrix4fv(SunPass.lightVp,1,0,fb+GameGpuState.OffShadowLightVp);
+        GameGpuFrameStats.LightUploads++;
+        nint tmp=fb+GameGpuState.OffTmpVec;
+        projection.ToColumnMajorPtr(tmp);gl.UniformMatrix4fv(SunPass.mvp,1,0,tmp);
+        GameGpuResources.BindTexUnit(gl,1,GameGpuState.ShadowTex);
+        GameGpuResources.BindTexUnit(gl,0,tex);GameGpuResources.BindVao(gl,mesh.Vao);
+        GameGpuFrameStats.Draws++;GameGpuFrameStats.Instances++;
+        gl.DrawElements(GlBridge.TRIANGLES,mesh.IndexCount,GlBridge.UNSIGNED_SHORT,0);
+        return 1;
+    }
+}

@@ -1,0 +1,11 @@
+version,scenario,run,first_match_interval_ms,second_match_interval_ms,first_paint_ms,frames,sum_ms,callbacks_per_s,p95_ms,max_ms,full_shadow_frames
+previous,5v5,1,1810,,1806,734,20020,36.7,38,59,734
+current,5v5,1,277,,275,879,19994,44.0,29,37,879
+previous,5v5,2,1692,,1688,768,19999,38.4,32,56,768
+current,5v5,2,317,,315,755,20009,37.7,43,85,755
+previous,5v5,3,1965,,1961,776,19997,38.8,31,54,776
+current,5v5,3,312,,310,884,19991,44.2,29,33,884
+previous,3v3,1,1591,14,1589,,,,,,
+current,3v3,1,1500,19,1498,,,,,,
+previous,3v3,2,1682,21,1680,,,,,,
+current,3v3,2,1030,16,1029,,,,,,

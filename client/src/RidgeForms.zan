@@ -1,0 +1,156 @@
+using System;
+using Zan.Game.Render3D;
+
+// Split granite pillars along the map's existing cliff bands. Each anchor
+// references the foot of the cliff, in the same coordinates as the painting.
+public class RidgeForms {
+    public int[] anchors=new int[]{
+        118,383,126, 77,372,101, 55,523,90, 322,115,89, 425,60,81,
+        838,348,94, 365,501,52, 581,270,47, 473,586,43, 693,64,110,
+        1135,283,112, 1136,475,134, 1103,524,84, 788,818,145, 849,820,92,
+        358,878,106, 1033,813,116, 192,52,69, 58,238,75, 890,59,67};
+    public static double[] Heights(Valley map){
+        // Visit offsets in order of distance. Beyond 190 units the slope is
+        // already saturated, so the first open cell is the only one needed.
+        int[] ox=new int[169];int[] oz=new int[169];int count=0;
+        for(int r=1;r<=40;r++){
+            for(int a=-6;a<=6;a++){for(int b=-6;b<=6;b++){
+                if(a*a+b*b==r){ox[count]=a*30;oz[count]=b*30;count++;}
+            }}
+        }
+        double[] hills=new double[58081];
+        for(int j=0;j<=240;j++){
+            for(int i=0;i<=240;i++){
+                int x=i*20;int z=j*20;
+                double h=0;
+                if(!map.Open(x,z)){
+                    double d=190.0;
+                    for(int k=0;k<count;k++){
+                        int a=ox[k];int b=oz[k];
+                        if(map.Open(x+a,z+b)){d=Math.Sqrt(a*a+b*b);break;}
+                    }
+                    double width=(d-34)/156;if(width<0){width=0;}
+                    double river=z-0.98*x+50;
+                    double bank=river*river/99000.0;if(bank>1){bank=1;}
+                    h=width*width*((80+Math.Sin(i*0.34+j*0.51)*13+Math.Cos(i*0.71-j*0.34)*12)*bank-15);
+                    // Let a complete tower foundation sit flush. A raised, closed
+                    // grid cell just outside the lane can otherwise clip its rim.
+                    if(h>0){
+                        for(int lane=0;lane<3;lane++){
+                            for(int pad=4;pad<=12;pad+=8){
+                                double dx=x-map.X(lane,pad);double dz=z-map.Y(lane,pad);
+                                double d2=dx*dx+dz*dz;
+                                if(d2<90000){h*=FallPose.Ease((Math.Sqrt(d2)-230)/70);}
+                            }
+                        }
+                    }
+                    if(i==0 || i==240 || j==0 || j==240){h=0;}
+                }
+                hills[j*241+i]=h;
+            }
+        }
+        return hills;
+    }
+    // Sample the same split as the two terrain triangles, including slopes.
+    public static double Height(double[] hills,double x,double z){
+        int i=(int)(x/20);int j=(int)(z/20);int k=i+j*241;
+        double u=x/20-i;double v=z/20-j;
+        return hills[k]*(1-Math.Max(u,v))+hills[k+242]*Math.Min(u,v)+(u>v?hills[k+1]*(u-v):hills[k+241]*(v-u));
+    }
+    double[] px=new double[57];double[] py=new double[57];double[] pz=new double[57];
+    double[] width=new double[]{1.0,0.96,0.79,0.83,0.76,0.70,0.61};
+    double[] rise=new double[]{0,0.27,0.57,0.59,0.86,0.95,1.0};
+    double[] tone=new double[]{0.25,0.55,0.82,0.61,0.87,1.13,1.02,1.06};
+    void Face(Mesh3D m,int a,int b,int c,double light,bool moss){
+        double dx=this.px[b]-this.px[a];double dy=this.py[b]-this.py[a];double dz=this.pz[b]-this.pz[a];
+        double sx=this.px[c]-this.px[a];double sy=this.py[c]-this.py[a];double sz=this.pz[c]-this.pz[a];
+        double nx=dy*sz-dz*sy;double ny=dz*sx-dx*sz;double nz=dx*sy-dy*sx;
+        double inv=1/Math.Sqrt(nx*nx+ny*ny+nz*nz);int start=m.VertexCount();
+        // Use the largest normal component to avoid stretching a single
+        // oblique projection into streaks on steep facets.
+        bool cap=Math.Abs(ny)>=Math.Max(Math.Abs(nx),Math.Abs(nz));
+        bool end=Math.Abs(nx)>Math.Abs(nz);
+        for(int i=0;i<3;i++){
+            int j=i==0?a:(i==1?b:c);double v=light*this.tone[j/8];
+            double x=this.px[j];double y=this.py[j];double z=this.pz[j];
+            double lichen=moss && j>=40?0.54+Math.Cos(x*0.29+z*0.35)*0.35:0;
+            m.VertexC((float)x,(float)y,(float)z,(float)(nx*inv),(float)(ny*inv),(float)(nz*inv),
+                (float)((!cap && end?z:x)/69),(float)((cap?z:-y)/69),
+                (float)(v*(0.61+0.09*lichen)),(float)(v*(0.73+0.09*lichen)),(float)(v*(0.87-0.61*lichen)),1);
+        }
+        m.Triangle(start,start+1,start+2);
+    }
+    void Pillar(Mesh3D m,double[] hills,double x,double y,double z,double r,double height,double seed){
+        double lean=r*0.19*Math.Sin(seed*7);double tilt=r*0.15*Math.Cos(seed);
+        for(int j=0;j<8;j++){
+            double a=j*0.785398163+seed+Math.Sin(seed+j*19)*0.115;
+            double w=r*(0.87+0.13*Math.Sin(seed*3+j*2.37));
+            double dx=w*Math.Sin(a);double dz=w*Math.Cos(a);
+            // Sink each side below the lowest part of its slope. Keep
+            // the ledges and crown heights independent of the buried skirt.
+            double foot=Math.Min(y-44,RidgeForms.Height(hills,x+dx,z+dz)-16);
+            for(int k=0;k<7;k++){
+                int n=k*8+j;double t=this.rise[k];double width=this.width[k]+Math.Sin(j*17+k)*0.028;
+                this.px[n]=x+dx*width+lean*t;this.pz[n]=z+dz*width+tilt*t;
+                this.py[n]=k==0?foot:y-44+(height+44)*t+t*(dx*0.13+dz*0.12+Math.Sin(a*3)*r*0.055);
+            }
+        }
+        this.px[56]=x+lean;this.pz[56]=z+tilt;this.py[56]=y+height+0.03*r;
+        for(int j=0;j<8;j++){
+            double a=seed+j*0.785398163;double light=0.97-0.16*Math.Sin(a)+0.09*Math.Cos(a*5);
+            bool moss=Math.Sin(a*2+seed*3)>0.46;
+            for(int k=0;k<6;k++){
+                int f=k*8+j;int b=k*8+(j+1)%8;
+                double v=light*(k==2?0.52:(k==5?1.18:1));
+                this.Face(m,f,b,b+8,v,moss);this.Face(m,f,b+8,f+8,v*1.03,moss);
+            }
+            this.Face(m,48+j,48+(j+1)%8,56,1.02+0.06*Math.Cos(a),moss);
+        }
+    }
+    // Reserve the ground footprint and its uphill projection. Leave paths,
+    // tower foundations and the ford entrances clear even on the high ridges.
+    bool Clear(Valley map,double x,double z,double r,double top){
+        for(int j=(int)((z-r-top*0.89)/30);j<=(int)((z+r)/30);j++){
+            for(int i=(int)((x-r)/30);i<=(int)((x+r)/30);i++){
+                if(map.Open(i*30+15,j*30+15)){return false;}
+            }
+        }
+        return true;
+    }
+    // Reserve exact trunk clearance independently of contact shadow intensity.
+    const int Pillars=24;
+    double[] roots;
+    public RidgeForms(){this.roots=new double[this.anchors.Length*RidgeForms.Pillars];}
+
+    public bool Blocked(double x,double z){
+        for(int i=0;i<this.roots.Length;i+=3){
+            double dx=x-this.roots[i];double dz=z-this.roots[i+1];
+            if(dx*dx+dz*dz<this.roots[i+2]){return true;}
+        }
+        return false;
+    }
+    public Mesh3D Group(int group,Valley map,double[] hills,double[] shade){
+        Mesh3D m=new Mesh3D();int k=group*3;
+        int used=k*RidgeForms.Pillars;int limit=used+3*RidgeForms.Pillars;
+        double cx=this.anchors[k]*4;double cz=this.anchors[k+1]*16.0/3;double size=this.anchors[k+2];
+        for(int i=0;i<RidgeForms.Pillars;i++){
+            double a=group*2.71+i*2.39996;double d=i==0?0:(i<7?0.54:(i<14?0.82:1.0));
+            double x=cx+size*d*Math.Sin(a);double z=cz+size*d*Math.Cos(a)*0.73;
+            double radius=size*(i==0?0.63:(i<7?0.46:(i<14?0.24:0.14)))*(0.93+0.16*Math.Cos(a*3));
+            double height=radius*(1.68+0.53*Math.Cos(a)+0.28*Math.Sin(i*13));
+            int u=(int)(x/20+0.5);int v=(int)(z/20+0.5);double y=RidgeForms.Height(hills,x,z);
+            if(!this.Clear(map,x,z,radius*1.19,y+height)){continue;}
+            this.Pillar(m,hills,x,y,z,radius,height,a);
+            double clear=radius*1.08+9;
+            this.roots[used++]=x;this.roots[used++]=z;this.roots[used++]=clear*clear;
+            for(int b=Math.Max(0,v-7);b<=Math.Min(240,v+7);b++){
+                for(int j=Math.Max(0,u-7);j<=Math.Min(240,u+7);j++){
+                    double dx=j*20-x;double dz=b*20-z;int p=b*241+j;
+                    shade[p]=Math.Max(shade[p],0.75*FallPose.Ease(1.7-Math.Sqrt(dx*dx+dz*dz)/radius));
+                }
+            }
+        }
+        while(used<limit){this.roots[used++]=0;}
+        return m;
+    }
+}

@@ -1,0 +1,75 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Render3D;
+using Zan.Game.Graphics;
+
+// Tactical visibility is evaluated directly by Battle. This low-frequency
+// mesh represents only the feathered lighting transition around that boundary.
+public class Shroud {
+    Valley map;
+    int key;
+    int stamp=-10;
+    Mesh3D patch=new Mesh3D();
+    double[] light=new double[14641];
+    void Reveal(double x,double z,int radius){
+        int a=(int)(x/40);int b=(int)(z/40);int r=radius/40+4;
+        for(int j=b-r;j<=b+r;j++){
+            if(j<0 || j>120){continue;}
+            for(int i=a-r;i<=a+r;i++){
+                if(i<0 || i>120){continue;}
+                double dx=i*40-x;double dz=j*40-z;
+                double v=0.5+(radius-Math.Sqrt(dx*dx+dz*dz))/196.0;
+                if(v>1){v=1;}
+                int n=j*121+i;
+                if(v>this.light[n]){this.light[n]=v;}
+            }
+        }
+    }
+    void Sample(Battle g){
+        this.stamp=g.tick;this.map=g.valley;
+        for(int i=0;i<14641;i++){this.light[i]=0;}
+        for(int k=0;k<g.units.Count;k++){
+            Fighter u=g.units[k];if(u.side==0 && u.life>0){this.Reveal(u.x,u.y,g.Sight(u));}
+        }
+        if(g.beacon>0){this.Reveal(g.beaconX,g.beaconY,450);}
+        for(int i=0;i<2;i++){
+            if(g.lookout[i]>0 && g.keeper[i]==0){this.Reveal(g.CampUnit(i).x,g.CampUnit(i).y,570);}
+        }
+    }
+    int left;
+    int right;
+    int top;
+    int bottom;
+    // Keep a padded window of the last visibility sample. A camera jump can
+    // invalidate the mesh between samples without advancing the fog clock.
+    void Window(Canvas c,Camera cam,bool refresh){
+        int x0=Math.Max(0,(int)((cam.x-800/cam.zoom)/40));
+        int x1=Math.Min(120,(int)((cam.x+800/cam.zoom)/40)+1);
+        int z0=Math.Max(0,(int)((cam.y-610/cam.zoom)/40));
+        int z1=Math.Min(120,(int)((cam.y+450/cam.zoom)/40)+1);
+        if(!refresh && x0>=this.left && x1<=this.right && z0>=this.top && z1<=this.bottom){return;}
+        this.left=Math.Max(0,x0-5);this.right=Math.Min(120,x1+5);
+        this.top=Math.Max(0,z0-5);this.bottom=Math.Min(120,z1+5);
+        this.patch.Reset();int stride=this.right-this.left+1;
+        for(int j=this.top;j<=this.bottom;j++){
+            for(int i=this.left;i<=this.right;i++){
+                int k=j*121+i;double v=this.light[k];double fade=1-v*v*(3-2*v);
+                int n=this.patch.VertexC(i*40,0,j*40,0,1,0,0,0,0.024f,0.065f,0.14f,(float)(fade*0.56));
+                if(i>this.left && j>this.top && (v<1 || this.light[k-122]<1 || this.light[k-1]<1 || this.light[k-121]<1)){
+                    this.patch.Quad(n-stride-1,n-1,n,n-stride);
+                }
+            }
+        }
+        if(this.key>0){c.MeshDelete(this.key);}
+        this.key=this.patch.IndexCount()>0?c.MeshUpload(this.patch):0;
+    }
+    public void Draw(Canvas c,Mat4 vp,Battle g,Camera cam){
+        bool refresh=this.map!=g.valley || this.stamp>g.tick || this.stamp+5<=g.tick || g.beacon==1500;
+        if(refresh){this.Sample(g);}
+        this.Window(c,cam,refresh);
+        if(this.key<=0){return;}
+        c.BeginFrame3D();c.SetBlend3D(true,false);
+        c.DrawMesh3D(this.key,vp,-1,"");
+        c.SetBlend3D(false,true);c.EndFrame3D();
+    }
+}

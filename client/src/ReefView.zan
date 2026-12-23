@@ -1,0 +1,2018 @@
+using System;
+using Zan.Gui;
+using Zan.Gui.Graphics.Vector;
+using Zan.Game.Kit;
+using Zan.Game.Render3D;
+
+public class ReefView {
+    public SpriteBank sprites=new SpriteBank();
+    public Canvas c;
+    public int mx;
+    public int my;
+    public int clock;
+    public double blend=1.0;
+    public bool range;
+    public bool groundOnly;
+    public bool board;
+    public bool shop;
+    public bool practice;
+    public int tempo;
+    string[] paceNames=new string[]{"极速","标准","经典"};
+    public bool PickTempo(){return this.Over(227,76,178,46);}
+    public bool aiming;
+    public int skill=-1;
+    public bool hold;
+    SkillPlan preview=new SkillPlan();
+    Fighter landing=new Fighter(0,0,2,0,0,1,1,1,1,1);
+    public bool OnGround(){return this.mx>=0 && this.mx<1280 && this.my>=0 && this.my<612 && !this.cam.Mini(this.mx,this.my);}
+    public bool PickLearn(Fighter u,int slot){
+        return u.life>0 && !u.Knows(slot) && u.Available(slot) && this.Over(392+91*slot,626,26,25);
+    }
+    public int PickSkill(){
+        for(int k=0;k<4;k++){if(this.Over(354+91*k,626,64,64)){return k;}}
+        return -1;
+    }
+    public int enemyPick=-1;
+    public bool lineup;
+    public Gallery gallery=new Gallery(0);
+    public bool muted;
+    public int wins;
+    public int plays;
+    public int victories;
+    public int frags;
+    public int falls;
+    public int playSpeed=1;
+    public int playLength;
+    public bool frozen;
+    public int level=1;
+    string[] roles=new string[]{"远程速射","近战守护","群疗控场","突进刺杀","重装破阵","远程炮击","净化治疗","减速射手","护盾前排","攻守法师","汲取刺客","破甲先锋","连发炮手","救急治疗","突袭猎手"};
+    string[] specialties=new string[]{"穿透箭减速整条兵线，保持距离持续输出","举盾时震伤身边的敌人，为友军抵挡伤害","远距离引爆潮汐，召唤三段风暴并治疗队友","双刀环斩，攻击生命低于三分之一的英雄时伤害提升 25%","近身释放三叉戟，后续命中伤害降低，巨浪覆盖大范围战场","远程火炮压制，翻滚留雷，沿瞄准方向连续轰炸三次","荆棘减速敌人，净化友军，召唤同时治疗和伤敌的灵树"};
+    string[] levels=new string[]{"入门","标准","高手"};
+    string[] intro=new string[]{"熟悉技能与兵线，敌人只用基础招式","AI 会集火、拉扯、等兵推塔和救援队友","敌人会预判走位、突进躲招，能更快切换目标"};
+    public int best;
+    public bool record;
+    public int ox;
+    public int oy;
+    int cyan=0xFF54F5FF;
+    int coral=0xFFFF7463;
+    int gold=0xFFFFD078;
+    int white=0xFFFFF6DA;
+    int pale=0xFFB2D2D7;
+    int ink=0xFF091A2B;
+    string[] hot=new string[]{"Q","W","E","R"};
+    string[] names=new string[]{"破浪箭","潮汐盾","踏水","风暴眼","裂地波","震潮盾","踏水","风暴眼","涌泉","回涌","踏水","叠浪","环斩","掠影","穿影","夜袭","三叉潮","王印","踏水","怒海","爆弹","速填","焰跃","火力覆盖","荆花","清露","羽衣","灵树"};
+    string Matchup(Battle g){return this.N(g.blueSize)+" v "+this.N(g.redSize);}
+    bool Over(int x,int y,int w,int h){return this.mx>=x && this.mx<x+w && this.my>=y && this.my<y+h;}
+    public int CampRow(){
+        if(this.board || this.shop){return -1;}
+        for(int i=0;i<2;i++){if(this.Over(1078,9+i*31,194,29)){return i;}}
+        return -1;
+    }
+    public int page;
+    public bool PickPage(){return this.Over(1063,174,114,150);}
+    int CardX(int i){return this.page==0?242+i*115:231+i*102;}
+    public int PickHero(){for(int i=0;i<(this.page==0?7:8);i++){if(this.Over(this.CardX(i),174,this.page==0?106:98,150)){return this.page+i;}}return -1;}
+    public int PickSeat(Battle g){
+        for(int team=0;team<2;team++){for(int i=1;i<g.TeamHeroes(team);i++){
+            if(this.Over(881+(i-1)*39,377+team*48,37,38)){return team*5+i;}
+        }}return -1;
+    }
+    public int PickSize(int side){for(int i=0;i<5;i++){if(this.Over(463+i*81,377+side*48,73,38)){return i+1;}}return 0;}
+    public int PickLevel(){for(int i=0;i<3;i++){if(this.Over(463+i*135,473,127,38)){return i;}}return -1;}
+    public bool PickPractice(){return this.Over(835,551,184,58);}
+    public int PickItem(){for(int i=0;i<8;i++){if(this.Over(120+i%4*263,115+i/4*129,251,117)){return i+1;}}return 0;}
+    public int PickRecipe(){for(int i=0;i<3;i++){if(this.Over(120+i*351,414,338,163)){return i;}}return -1;}
+    public int PickImprint(){for(int i=0;i<3;i++){if(this.Over(120+i*351,622,338,39)){return i;}}return -1;}
+    string[] engraving=new string[]{"锐锋   攻击 +6   间隔 −0.04 秒","磐石   生命上限 +115","星火   技能强度 +24"};
+    public int PickSlot(){for(int i=0;i<3;i++){if(this.Over(732+i*79,656,74,35)){return i;}}return -1;}
+    string N(int v){return Convert.ToString(v);}
+    string Time(int sec){return (sec<600?"0":"")+this.N(sec/60)+":"+(sec%60<10?"0":"")+this.N(sec%60);}
+    void Box(int x,int y,int w,int h,int color){CDraw.FillRect(this.c,x,y,w,h,color);}
+    void Text(string s,int x,int y,int size,int color){CText.DrawPx(this.c,s,x,y,size,color);}
+    void Mid(string s,int x,int y,int size,int color){CText.DrawCenteredPx(this.c,s,x,y,size,color);}
+    void Tag(string s,int x,int y,int size,int color){this.Mid(s,x+1,y+2,size,this.ink);this.Mid(s,x,y,size,color);}
+    void Image(string path,int x,int y,int w,int h){CDraw.BlitImage(this.c,"assets/"+path+".webp",x,y,w,h);}
+    void Ring(int x,int y,int radius,int color,int t){
+        if(radius>0){this.c.DrawCircle(CDraw.MapX(x+this.ox),CDraw.MapY(y+this.oy),CDraw.MapW(radius),color,CDraw.MapW(t));}
+    }
+    void Ball(int x,int y,int radius,int color){this.c.FillCircle(CDraw.MapX(x+this.ox),CDraw.MapY(y+this.oy),CDraw.MapW(radius),color);}
+    void Line(int x,int y,int tx,int ty,int color,int t){this.c.DrawLine(CDraw.MapX(x+this.ox),CDraw.MapY(y+this.oy),CDraw.MapX(tx+this.ox),CDraw.MapY(ty+this.oy),color,CDraw.MapW(t));}
+    void Frame(int x,int y,int w,int h,int edge,int fill){
+        this.Box(x-2,y-2,w+4,h+5,this.ink);this.Box(x,y,w,h,edge);this.Box(x+2,y+2,w-4,h-4,fill);
+    }
+    void Bar(int x,int y,int w,int h,int hp,int cap,int color){
+        this.Box(x-2,y-2,w+4,h+4,this.ink);this.Box(x,y,w,h,0xFF293B4E);
+        int fill=w*hp/cap;this.Box(x,y,fill,h,color);this.Box(x,y,fill,2,0x70FFFFFF);
+    }
+    SpellView spells=new SpellView();
+    Shroud mist=new Shroud();
+    Reeds grass=new Reeds();
+    Warband actors=new Warband();
+    bool models;
+    public Estuary scene=new Estuary();
+    public Camera cam=new Camera();
+    int[] order=new int[256];
+    bool crowded;
+    bool markedGround;
+    int barCount;
+    Fighter[] owners=new Fighter[10];
+    int[] barX=new int[10];
+    int[] barY=new int[10];
+    Battle barBattle;
+    public Fighter PickTarget(Battle g,bool heroes){
+        if(this.barBattle==g){
+            for(int i=0;i<this.barCount;i++){
+                if(this.Over(this.barX[i]-60,this.barY[i]-5,101,18) && g.Selectable(this.owners[i])){return this.owners[i];}
+            }
+        }
+        return this.cam.Pick(g,this.mx,this.my,this.blend,heroes);
+    }
+    void Brackets(Fighter u,int color){
+        double t=u.Blend(this.blend);double wx=u.DrawX(t);double wy=u.DrawY(t);
+        int x=this.cam.XZ(wx,wy);int y=this.cam.Y(wy);
+        if(this.cam.Depth(wy)<0.15 || x< -180 || x>1460 || y< -180 || y>900){return;}
+        int r=(int)(this.cam.zoom*(u.role<2?58:(u.role==2?32:(u.role==5?(u.crowned?93:64):u.BodyRadius()+5)))/this.cam.Depth(wy))+4;
+        for(int side=-1;side<=1;side+=2){
+            int edge=x+side*r;int tip=edge-side*8;
+            for(int j=-1;j<=1;j+=2){
+                this.Line(edge,y,tip,y+j*8,this.ink,6);
+                this.Line(edge,y,tip,y+j*8,color,3);
+            }
+        }
+        for(int i=0;i<this.barCount;i++){
+            if(this.owners[i]!=u){continue;}
+            int left=this.barX[i]-60;int top=this.barY[i]-6;
+            this.Box(left,top,101,2,color);this.Box(left,top+18,101,2,color);
+            this.Box(left,top,2,18,color);this.Box(left+99,top,2,18,color);
+        }
+    }
+    Fighter hoverTroop;
+    Fighter hoverTower;
+    void Selection(Battle g){
+        this.hoverTroop=null;this.hoverTower=null;
+        if(this.lineup || this.shop || this.board || g.me.life<=0){return;}
+        if(g.Selectable(g.focus)){this.Brackets(g.focus,this.coral);}
+        if(!this.OnGround() || this.aiming || this.skill>=0 || this.groundOnly){return;}
+        Fighter u=this.PickTarget(g,false);
+        if(u!=null && (u.role==3 || u.role==4) && !this.range){this.hoverTroop=u;}
+        if(u!=null && u.role==1 && !this.range && g.Sees(0,u.x,u.y)){this.hoverTower=u;}
+        if(this.range){
+            if(u!=null && g.Locked(u)){return;}
+            double x=u==null?this.cam.GroundX(this.mx,this.my):u.x;
+            double y=u==null?this.cam.WorldY(this.my):u.y;
+            u=g.AttackPick(x,y,u);
+        }
+        if(u!=null && (u!=g.focus || this.range)){this.Brackets(u,this.range?this.cyan:this.gold);}
+    }
+    void Oval(int x,int y,int radius,int color,int thick){
+        if(radius<2){return;}
+        int px=x+radius;int py=y;
+        for(int i=1;i<=56;i++){
+            double a=i*0.1121997376;int nx=x+(int)(Math.Cos(a)*radius);int ny=y+(int)(Math.Sin(a)*radius*0.75);
+            this.Line(px,py,nx,ny,color,thick);px=nx;py=ny;
+        }
+    }
+    void Range(double x,double z,int r,int color){
+        int px=this.cam.XZ(x+r,z);int py=this.cam.Y(z);
+        for(int i=1;i<=64;i++){
+            double a=i*0.09817477;double wz=z+Math.Sin(a)*r;
+            int nx=this.cam.XZ(x+Math.Cos(a)*r,wz);int ny=this.cam.Y(wz);
+            this.Line(px,py,nx,ny,color,2);px=nx;py=ny;
+        }
+    }
+    void Guide(double x,double y,double tx,double ty,int color,int width){
+        this.Line(this.cam.XZ(x,y),this.cam.Y(y),this.cam.XZ(tx,ty),this.cam.Y(ty),color,width);
+    }
+    void Corridor(double x,double z,double tx,double tz,int color,int tip){
+        double dx=tx-x;double dz=tz-z;double length=Math.Sqrt(dx*dx+dz*dz);
+        if(length<0.001){this.Range(x,z,SkillPlan.HitWidth,color);return;}
+        dx/=length;dz/=length;double r=SkillPlan.HitWidth;
+        for(int side=-1;side<=1;side+=2){
+            double ox=-dz*r*side;double oz=dx*r*side;
+            this.Guide(x+ox,z+oz,tx+ox,tz+oz,color,2);
+            this.Guide(tx,tz,tx-18*dx+ox*0.44,tz-18*dz+oz*0.44,tip,3);
+            double cx=side<0?x:tx;double cz=side<0?z:tz;
+            double lx=cx+dz*r;double lz=cz-dx*r;
+            for(int j=1;j<=16;j++){
+                double a=j*0.19634954;double c=Math.Cos(a);double s=side*Math.Sin(a);
+                double nx=cx+(dz*c+dx*s)*r;double nz=cz+(-dx*c+dz*s)*r;
+                this.Guide(lx,lz,nx,nz,color,2);lx=nx;lz=nz;
+            }
+        }
+    }
+    int ZoneColor(Ripple e){
+        if(e.side!=0){return 0xFFFF5744;}
+        if(e.element==3){return 0xFF61FFC0;}
+        return e.vortex?0xFFE39DFF:this.cyan;
+    }
+    int BurstColor(Ripple e){
+        if(e.element==1){return 0xFFFF7522;}
+        if(e.element==2){return 0xFFBAF74F;}
+        if(e.element==3){return 0xFF43F299;}
+        if(e.vortex || e.signature==4){return 0xFFCA78FF;}
+        return e.side==0?0xFF34CFFF:0xFFFF674D;
+    }
+    // Authoritative front of the next sweep, independent of render interpolation.
+    double Front(Ripple e){return (e.span-e.time)*1.0/e.span;}
+    // Draw the earliest threat last so stacked bursts cannot wash it out.
+    void SpellGround(Battle g,Ripple urgent){
+        for(int j=0;j<=g.fx.Count;j++){
+            if(j==g.fx.Count && urgent==null){break;}
+            Ripple e=j==g.fx.Count?urgent:g.fx[j];
+            if(j<g.fx.Count && e==urgent){continue;}
+            if(e.tag==1){
+                if(e.side==0 || (e.windup<=0 && e!=urgent) || (e.windup>0 && e.source.life<=0)){continue;}
+            }else if(e.tag==4){if(e.time>e.warningSpan){continue;}}
+            else if(e.tag!=5 || e.element==4){continue;}
+            if(e.side!=0 && !g.Sees(0,e.x,e.y)){continue;}
+            int x=this.cam.XZ(e.x,e.y);int y=this.cam.Y(e.y);
+            if(e.tag!=1 && (x< -480 || y< -480 || x>1760 || y>1200)){continue;}
+            this.spells.Begin(this.c,this.scene.view);
+            if(e.tag==1){
+                double f=this.Front(e);
+                this.spells.Lane(e.x+(e.tx-e.x)*f,e.y+(e.ty-e.y)*f,e.tx,e.ty,e==urgent?0xD3FF3317:(this.crowded?(e.Deadline(g.me)>0?0x73FF4228:0x26FF4228):0x8BFF4228));
+            }else if(e.tag==4){
+                int ink=this.ZoneColor(e);double t=this.TimeLeft(e);
+                double opacity=e==urgent?0.88:0.61;
+                if(this.crowded && e!=urgent){
+                    if(e.side==0 && e.source!=g.me && e.element!=3){continue;}
+                    opacity=e.Deadline(g.me)>0?0.14+0.19*(1-t):(e.element==3?0.22:0.12);
+                }
+                this.spells.Zone(e,this.Fade(ink,opacity),this.crowded && e!=urgent?0:this.Fade(e.vortex?0xE79BFF:ink,opacity*0.9),t);
+            }else{
+                double t=Math.Max(0.0,(e.span-e.time-1+this.blend)/e.span);
+                double opacity=(1.0-t*t)*(this.crowded?(g.me.Distance(e.x,e.y)<=e.power?0.48:0.29):0.99);
+                this.spells.Burst(e,t,this.Fade(this.BurstColor(e),opacity),this.Fade(e.element==1?0xFFEC86:this.white,opacity*0.84));
+            }
+        }
+        if(!this.lineup && g.me.life>0 && this.cam.Depth(g.me.y)>0.1){
+            this.spells.Begin(this.c,this.scene.view);
+            this.markedGround=this.spells.Marker(g.me,this.blend,urgent!=null);
+        }
+        this.spells.End();
+    }
+    double TimeLeft(Ripple e){return Math.Min(1.0,(e.time+1-this.blend)/e.warningSpan);}
+    void PulseNumber(Ripple e){
+        // Artillery numbers stay on the near side of the falling shells.
+        // Place stationary pulses to the side, away from a centred hero's face.
+        double z=e.y+e.radius*(e.element==1?0.56:0.07);
+        double side=e.element==1?0.0:(this.cam.XZ(e.x,z)>1040?-0.66:0.66);
+        int x=this.cam.XZ(e.x+side*e.radius,z);int y=this.cam.Y(z);int ink=this.ZoneColor(e);
+        this.Ball(x,y,11,0xEB0B2030);this.Ring(x,y,11,ink,2);this.Mid(this.N(e.pulse),x,y-9,14,this.white);
+    }
+    // Four short arcs retain the true radius without a full stack of circles.
+    void Corners(Ripple e,int ink){
+        for(int j=0;j<4;j++){
+            double a=j*1.57079633-0.31;
+            for(int i=0;i<6;i++){
+                double b=a+0.1033333;
+                this.Guide(e.x+Math.Cos(a)*e.radius,e.y+Math.Sin(a)*e.radius,
+                    e.x+Math.Cos(b)*e.radius,e.y+Math.Sin(b)*e.radius,ink,2);a=b;
+            }
+        }
+    }
+    void AreaMark(Ripple e,bool urgent,Fighter player){
+        if(e.time>e.warningSpan){return;}
+        int ink=this.ZoneColor(e);int r=e.radius;
+        double left=this.TimeLeft(e);
+        bool heal=e.element==3 && e.side==0;
+        if(this.crowded && !urgent && !heal && e.Deadline(player)==0 && e.source!=player){
+            this.Corners(e,this.Fade(ink,e.side==0?0.46:0.79));
+            if(e.element==1 && e.primary){this.Range(e.x,e.y,SkillPlan.DirectHit,0x99FFCB60);}
+            return;
+        }
+        if(!urgent){
+            double weight=e.side==0?0.53:(0.42+0.43*(1-left));
+            this.Range(e.x,e.y,r,this.Fade(ink,this.crowded?weight:0.97));
+        }
+        if(!this.crowded || (urgent && e.time<=10)){
+            this.Range(e.x,e.y,(int)(r*left),this.Fade(ink,0.58));
+        }
+        if(e.element==1 && e.primary){this.Range(e.x,e.y,SkillPlan.DirectHit,this.crowded && !urgent?0xAAFFCB60:0xFFFFCB60);}
+        if(this.crowded && !heal && !urgent){return;}
+        if(heal || e.side!=0 || e.vortex){
+            for(int j=0;j<4;j++){
+                if(this.crowded && heal && j%2==1){continue;}
+                double a=(j+0.5)*1.57079633;double dx=Math.Cos(a);double dz=Math.Sin(a);
+                double z=e.y+dz*r*0.86;int px=this.cam.XZ(e.x+dx*r*0.86,z);int py=this.cam.Y(z);
+                if(heal){
+                    this.Line(px-6,py,px+6,py,0xDE005242,6);this.Line(px,py-6,px,py+6,0xDE005242,6);
+                    this.Line(px-6,py,px+6,py,ink,3);this.Line(px,py-6,px,py+6,ink,3);
+                }else if(e.side!=0 && !this.crowded){
+                    for(int k=-1;k<=1;k+=2){this.Guide(e.x+dx*r*0.82,e.y+dz*r*0.82,e.x+dx*r*0.93-dz*k*6,e.y+dz*r*0.93+dx*k*6,ink,2);}
+                }
+                if(e.vortex){
+                    a+=left*4;z=e.y+Math.Sin(a)*r*left;px=this.cam.XZ(e.x+Math.Cos(a)*r*left,z);py=this.cam.Y(z);
+                    this.Ball(px,py,7,0x92562AD6);this.Ball(px,py,3,0xFFFFCAFF);
+                }
+            }
+        }
+    }
+    void Shell(Ripple e){
+        double height=(e.time-this.blend)*7.0;
+        int x=this.cam.AtX(e.x+height*0.18,e.y,height);int y=this.cam.AtY(e.y,height);
+        int tx=this.cam.AtX(e.x+(height+60)*0.18,e.y,height+60);int ty=this.cam.AtY(e.y,height+60);
+        this.Line(x,y,tx,ty,0x69FF4812,13);this.Line(x,y,(x+tx)/2,(y+ty)/2,0xFFFFAF34,6);
+        this.Ball(x,y,9,0xFFFF7B2A);this.Ball(x,y,5,0xFFFFF7B3);
+    }
+    void Spray(Ripple e,double age){
+        double t=age/e.span;double f=1-t;double lift=4*t*f;
+        double edge=e.power*(e.vortex?1.0-t*0.72:Math.Sqrt(t));
+        int ink=this.BurstColor(e);int light=e.element==1?0xFFFFEE8A:0xFFEDFFF0;
+        if(edge>=2 && !this.crowded){this.Range(e.x,e.y,(int)edge,this.Fade(light,f*0.87));}
+        if(!this.scene.gpu){this.Range(e.x,e.y,(int)(edge*0.84),this.Fade(ink,f));}
+        for(int i=0;i<(this.crowded?4:18);i++){
+            double a=i*2.4+e.pulse*1.45+t*(e.vortex?-3.2:0.31);
+            double d=edge*(0.69+0.31*Math.Sin(i*1.214));
+            double dx=d*Math.Cos(a);double dz=d*Math.Sin(a);
+            double h=e.power*lift*(e.element==1?0.84:0.53)*(0.79+0.36*Math.Cos(i));
+            int px=this.cam.AtX(e.x+dx,e.y+dz,h);int py=this.cam.AtY(e.y+dz,h);
+            int sx=this.cam.AtX(e.x+dx*0.77,e.y+dz*0.77,h*0.68);int sy=this.cam.AtY(e.y+dz*0.77,h*0.68);
+            this.Line(sx,sy,px,py,this.Fade(ink,f*0.87),2+(int)(4*f));
+            this.Line((sx+px)/2,(sy+py)/2,px,py,this.Fade(light,f),2);this.Ball(px,py,2,this.Fade(this.white,1-t*t));
+        }
+    }
+    void Reticle(double wx,double wy,int radius,int tint,bool mark){
+        int x=this.cam.XZ(wx,wy);int y=this.cam.Y(wy);
+        if(radius>0){
+            this.Range(wx,wy,radius+2,0xA6092B39);this.Range(wx,wy,radius,tint);
+            for(int j=0;j<4;j++){
+                double a=j*1.57079633;double dx=Math.Cos(a);double dy=Math.Sin(a);
+                this.Guide(wx+dx*(radius-9),wy+dy*(radius-9),wx+dx*(radius+4),wy+dy*(radius+4),this.white,3);
+            }
+        }
+        if(mark){
+            this.Ring(x,y,8,this.ink,4);this.Ring(x,y,8,tint,2);this.Ball(x,y,3,this.white);
+        }
+    }
+    void SkillGuide(Battle g){
+        Fighter a=g.me;SkillPlan p=this.preview;
+        if(a.dash>0 && this.skill!=2){
+            this.landing.style=a.style;this.landing.x=a.landingX;this.landing.y=a.landingY;a=this.landing;
+        }
+        p.Solve(g,a,this.skill,this.cam.GroundX(this.mx,this.my),this.cam.WorldY(this.my));
+        int tint=this.skill==1?0xFF87FFBF:this.cyan;
+        if(this.skill==1 || (this.skill==0 && a.style==3)){
+            this.Reticle(a.x,a.y,p.radius>0?p.radius:33,tint,false);return;
+        }
+        if(!p.line){this.Range(a.x,a.y,p.reach,0x99A5EFFF);}
+        if(!this.OnGround()){return;}
+        if(this.skill==2){
+            if(a.style==5){this.Range(a.x,a.y,SkillPlan.Mine,0xDDFFBE62);}
+            if(p.blocked){
+                this.Guide(p.x[0],p.y[0],p.requestedX,p.requestedY,this.coral,3);
+                int x=this.cam.XZ(p.requestedX,p.requestedY);int y=this.cam.Y(p.requestedY);
+                this.Line(x-6,y-6,x+6,y+6,this.coral,3);this.Line(x-6,y+6,x+6,y-6,this.coral,3);
+            }
+        }
+        for(int i=0;i<p.count;i++){
+            double tx=p.x[i];double ty=p.y[i];
+            if(p.line){this.Corridor(a.x,a.y,tx,ty,0xBC5FEFFC,this.white);}
+            if(i==p.count/2 || p.line){
+                this.Guide(a.x,a.y,tx,ty,0xBD092934,5);this.Guide(a.x,a.y,tx,ty,tint,2);
+            }
+            if(!p.line){
+                this.Reticle(tx,ty,this.skill==2?21:p.radius,i==p.count/2?this.gold:tint,p.count!=3);
+                if(a.style==5 && this.skill==0){this.Range(tx,ty,SkillPlan.DirectHit,this.cyan);}
+            }
+        }
+    }
+    void BarrageNumbers(){
+        if(this.skill!=3 || this.preview.count!=3 || !this.OnGround()){return;}
+        for(int i=0;i<3;i++){
+            int x=this.cam.XZ(this.preview.x[i],this.preview.y[i]);int y=this.cam.Y(this.preview.y[i]);
+            this.Ball(x,y,14,this.ink);this.Ring(x,y,13,i==1?this.gold:this.cyan,2);
+            this.Mid(this.N(i+1),x,y-10,15,this.white);
+        }
+    }
+    void Stamp(string name,int x,int y,int r){int h=r*3/4;this.Image(name,x-r,y-h,r*2,h*2);}
+    void Ruin(Fighter u,double now,int layer,int x,int y,int radius){
+        double age=Math.Max(0.0,now-u.brokenAt);
+        if(layer==0){
+            this.Image("shadow",x-radius*2,y-radius,radius*4,radius*2);
+            if(this.models && age>16){
+                for(int i=7;i<15;i++){
+                    double t=u.DebrisTime(age,i);if(t<0.2){continue;}
+                    double a=u.DebrisAngle(t,i);double r=u.DebrisRadius(t,i);
+                    double z=u.y+r*Math.Cos(a);
+                    int px=this.cam.XZ(u.x+r*Math.Sin(a),z);int py=this.cam.Y(z);
+                    int width=this.cam.Scale((int)((12+4*(i%4))*t));
+                    this.Image("shadow",px-width,py-width/2,2*width,width);
+                }
+            }
+            if(age>=23 && age<54){
+                double t=(age-23)/31;
+                this.Range(u.x,u.y,(int)(44+79*Math.Sqrt(t)),this.Fade(0xFFD991,0.65*(1-t)));
+            }
+        }else if(layer==1){
+            if(this.models){this.actors.Beacon(u,now,true);return;}
+            double drop=FallPose.Ease((age-5)/26);
+            int w=this.cam.Scale(172);int h=(int)(w*(1-0.87*drop));
+            this.Image("u"+this.N(u.side)+"1",x-w/2,y-h*4/5,w,h);
+            for(int j=0;j<11;j++){
+                int r=(int)(this.cam.zoom*drop*(31+17*(j%4)));
+                this.Ball(x+(int)(r*Math.Sin(j*2.4)),y+(int)(r*0.7*Math.Cos(j*2.4)),this.cam.Scale(7+j%5),j%2==0?0xFF5F6170:0xFF444552);
+            }
+        }else if(age<69){
+            if(age<16){
+                int px=this.cam.AtX(u.x,u.y,177);int py=this.cam.AtY(u.y,177);
+                double f=1-age/16;
+                this.Light(px,py,(int)(this.cam.zoom*116*f),u.side,true);
+                this.Ring(px,py,this.cam.Scale((int)(9+age*3)),this.Fade(0xFFE8AE,f),2);
+            }
+            for(int i=0;i<22;i++){
+                double t=(age-19-i%7*2)/37;if(t<=0 || t>=1){continue;}
+                double a=i*2.39996;double r=32+(37+i%5*9)*Math.Sqrt(t);
+                double z=u.y+r*Math.Cos(a);double h=6+(20+i%4*9)*t;
+                int px=this.cam.AtX(u.x+r*Math.Sin(a),z,h);int py=this.cam.AtY(z,h);
+                int width=this.cam.Scale((int)(23+t*37));
+                int sample=(int)(8.49*Math.Sin(t*3.14159));
+                if(sample>0){CDraw.BlitImageSrc(this.c,"assets/dust.webp",px-width,py-width,width*2,width*2,(sample-1)*96,0,96,96);}
+                this.Ball(px,py,this.cam.Scale(2),this.Fade(0xFFDA88,1-t));
+            }
+        }
+    }
+    void Sentry(Battle g,Fighter u,double now,int layer){
+        Ripple shot=g.TowerShot(u);
+        Fighter tracking=g.SeenLock(u);
+        bool danger=tracking==g.me || (shot!=null && shot.target==g.me);
+        if(layer==0 && u.side==1 && (danger || this.range || (g.me.life>0 && u.Distance(g.me.x,g.me.y)<310))){
+            this.Range(u.x,u.y,u.reach+2,0x891E1023);
+            this.Range(u.x,u.y,u.reach,danger?0xFFFF3924:0xC9FF8253);
+        }
+        double height=u.CrystalHeight(now);
+        int x=this.cam.AtX(u.x,u.y,height);int y=this.cam.AtY(u.y,height);
+        if(layer==2){
+            double kick=Math.Min(1.0,Math.Max(0.0,1-(now-u.firedAt)/10));
+            this.Light(x,y,this.cam.Scale((int)(30+kick*28)),u.side,kick>0.1);
+        }
+        if(tracking==null && shot==null){return;}
+        Fighter target=shot!=null?shot.target:tracking;
+        double a=target.Blend(this.blend);
+        double wx=target.DrawX(a);double wz=target.DrawY(a);
+        int tint=u.side==1?0xFFFF5432:this.cyan;
+        if(layer==0){
+            double left=shot!=null?(shot.time+shot.windup)*1.0/(shot.span+shot.windupSpan):u.reload*1.0/u.period;
+            int r=target.BodyRadius()+4+(int)(left*12);
+            if(shot!=null || danger){this.Reticle(wx,wz,r,tint,false);}
+            else{this.Range(wx,wz,r,this.Fade(tint,0.69));}
+        }else{
+            double h=target.role==2?43:21;
+            int tx=this.cam.AtX(wx,wz,h);int ty=this.cam.AtY(wz,h);
+            if(shot==null){
+                double progress=1.0-Math.Max(0.0,u.reload+g.tick-now)/u.period;
+                this.Line(x,y,tx,ty,this.Fade(tint,danger?0.65:0.36),danger?2:1);
+                for(int i=0;i<6;i++){
+                    double f=(i+progress)/6;
+                    int px=x+(int)((tx-x)*f);int py=y+(int)((ty-y)*f);
+                    this.Line(px,py,px+(tx-x)/16,py+(ty-y)/16,this.Fade(danger?0xFFE593:tint,0.87),2);
+                }
+                if(danger){this.Light(x,y,this.cam.Scale((int)(25+progress*26)),u.side,false);}
+            }else{
+                this.Line(x,y,tx,ty,this.Fade(tint,danger?0.6:0.27),danger?5:3);
+                this.Line(x,y,tx,ty,this.Fade(danger?0xFFF1A0:tint,0.86),1);
+            }
+        }
+    }
+    void Chips(Fighter u,double age,double wx,double wz){
+        if(age>=10){return;}
+        bool tower=u.role==1;
+        double t=Math.Max(0.0,age/10);double a=u.strikeAngle;
+        double r=tower?45:10;double z=wz+r*Math.Cos(a);
+        double h=tower?83:25;
+        int x=this.cam.AtX(wx+r*Math.Sin(a),z,h);int y=this.cam.AtY(z,h);
+        this.Light(x,y,(int)(this.cam.zoom*(tower?36:19)*(1-t)),4,true);
+        for(int j=0;j<(tower?8:4);j++){
+            double angle=j*2.4+a;double d=(tower?31:16)*(1+j%3*0.32)*Math.Sqrt(t);
+            int dx=(int)(this.cam.zoom*d*Math.Cos(angle));
+            int dy=(int)(this.cam.zoom*(d*Math.Sin(angle)*0.81+29*t*(t-0.61)));
+            this.Line(x+dx*3/4,y+dy*3/4,x+dx,y+dy,this.Fade(j%2==0?0xFFDE87:0xFFF8D5,1-t),2);
+        }
+    }
+    void FlatCannon(Fighter u,int x,int y,double angle,double drop,double opacity){
+        double dx=Math.Sin(angle);double dz=Math.Cos(angle);
+        int plate=this.Fade(u.side==0?0x2074C9:0xCD3535,opacity);
+        int gold=this.Fade(this.gold,opacity);int dark=this.Fade(0x142338,opacity);
+        int steel=this.Fade(0x647D91,opacity);
+        int r=this.cam.Scale(11);
+        for(int s=-1;s<=1;s+=2){
+            for(int j=-1;j<=1;j+=2){
+                int px=x+(int)((dx*j*14+dz*s*(17+drop*16))*this.cam.zoom);
+                int py=y+(int)(((dz*j*14-dx*s*(17+drop*16))*0.75-6)*this.cam.zoom);
+                this.Ball(px,py,r,dark);this.Ring(px,py,r*3/4,gold,2);this.Ball(px,py,r/3,steel);
+            }
+        }
+        y-=(int)(this.cam.zoom*(13-8*drop));
+        this.Ball(x,y,r*2,dark);this.Ball(x,y,r*2-2,plate);this.Ring(x,y,r*2-3,gold,2);
+        int tx=x+(int)(dx*30*this.cam.zoom);int ty=y+(int)((dz*22-13+drop*14)*this.cam.zoom);
+        this.Line(x,y,tx,ty,dark,r*2);this.Line(x,y,tx,ty,steel,r);
+        this.Ball(tx,ty,r,gold);this.Ball(tx,ty,r*2/3,dark);this.Ball(tx,ty,r/3,plate);
+    }
+    void FlatCrown(Fighter u,int x,int y,double now){
+        int r=this.cam.Scale(46);
+        int dark=0xFF191531;int shell=0xFF5F38A1;int edge=0xFFC196FF;int gem=0xFF74FFEF;
+        double lift=u.cast>0?Math.Sin((44-u.cast)*0.0714):0.0;
+        int cy=y-r/2-(int)(r*(0.19*lift+0.04*Math.Sin(now*0.072)));
+        for(int s=-1;s<=1;s+=2){
+            for(int j=-1;j<=1;j++){
+                int px=x+s*r*(15-Math.Abs(j)*2)/10;int py=cy+j*r/2;
+                this.Line(x,cy,px,py,dark,r/3);this.Line(x,cy,px,py,shell,r/5);
+                this.Line(px,py,px+s*r/3,py+r/2,dark,r/5);
+                this.Line(px,py,px+s*r/3,py+r/2,this.gold,r/10);
+                this.Ball(px,py,r/6,this.gold);this.Ball(px,py,r/10,gem);
+            }
+            int cx=x+s*r*7/5;int claw=cy+r*3/4-(int)(r*lift*0.8);
+            this.Line(x,cy,cx,claw,dark,r/2);this.Line(x,cy,cx,claw,this.gold,r/3);
+            this.Ball(cx,claw,r/2,dark);this.Ball(cx,claw,r*4/9,this.gold);
+            this.Ball(cx,claw,r*3/8,shell);this.Ball(cx,claw-r/6,r/7,edge);
+            this.Ball(cx-s*r/5,claw+r/3,r/5,dark);
+        }
+        this.Ball(x,cy,r,dark);this.Ball(x,cy-r/12,r*9/10,shell);
+        this.Ring(x,cy-r/12,r*9/10,this.gold,3);
+        for(int s=-1;s<=1;s+=2){
+            this.Line(x+s*r/5,cy,x+s*r*3/4,cy-r,this.gold,r/5);
+            this.Ball(x+s*r*3/4,cy-r,r/8,gem);
+            this.Ball(x+s*r/3,cy+r/3,r/5,dark);this.Ball(x+s*r/3,cy+r/3,r/10,gem);
+            this.Line(x+s*r/6,cy+r*4/5,x+s*r/3,cy+r,this.gold,r/10);
+        }
+        this.Ball(x,cy-r/2,r/2,dark);this.Ring(x,cy-r/2,r/2,edge,3);
+        this.Image("pearl",x-r/3,cy-r,r*2/3,r);
+    }
+    void Unit(Battle g,Fighter u,int layer){
+        double alpha=u.Blend(this.blend);
+        double wx=u.DrawX(alpha);double wy=u.DrawY(alpha);
+        int x=this.cam.XZ(wx,wy);int y=this.cam.Y(wy);int k=u.role;bool me=u==g.me;
+        int color=u.side==0?this.cyan:this.coral;
+        int radius=this.cam.Scale(k==5?66:(k==0?76:(k==1?55:(k==2?24:u.BodyRadius()-1))));
+        if(k==5){color=u.style==0?0xFFFFAC54:0xFF6CEBBD;}
+        if(u.crowned){radius=this.cam.Scale(94);color=0xFFC196FF;}
+        double now=g.tick-1+alpha;
+        if(u.life<=0){if(k==1){this.Ruin(u,now,layer,x,y,radius);}return;}
+        bool seen=k!=1 || u.side==0 || g.Sees(0,u.x,u.y);
+        if(layer==0){
+            if(k==2 && g.tick-u.returned<39){
+                double life=(g.tick-u.returned+alpha)/40.0;
+                this.Oval(x,y,this.cam.Scale((int)(17+50*Math.Sqrt(life))),this.Fade(0x87FFE0,1-life),2);
+                for(int j=0;j<8;j++){
+                    double a=j*0.785398+life*1.6;
+                    int px=x+this.cam.Scale((int)(32*Math.Cos(a)));
+                    int py=y+this.cam.Scale((int)(24*Math.Sin(a)-life*(49+7*j)));
+                    this.Line(px,py,px,py+this.cam.Scale(10),this.Fade(0xAEFFF1,1-life),2);
+                }
+            }
+            if(k==1){this.Sentry(g,u,now,layer);}
+            int extent=radius*2;
+            if(this.sunlit){
+                int contact=(int)(radius/this.cam.Depth(wy));
+                this.Image("shadow",x-contact,y-contact/2,contact*2,contact);
+            }else{
+                this.Image("shadow",x-extent,y-radius,extent*2,2*radius);
+                this.Image("shadow",x-radius/2,y-radius/2,extent,2*radius);
+            }
+            if(k==2 && !this.lineup){this.Stream(u,g.tick-1+alpha,x,y);}
+            if(u==this.escorted){
+                int r=radius+this.cam.Scale(13);
+                this.Oval(x,y,r,0xCC081D2F,4);this.Oval(x,y,r,this.cyan,2);
+            }
+            if(me && !this.lineup){if(!this.markedGround){this.Stamp("fx2",x,y,this.cam.Scale(41));}if(this.range){this.Range(wx,wy,u.reach,0xCEFFFFFF);}}
+            if(u==g.focus){this.Oval(x,y,radius+6,0xFFFE5D35,3);}
+            if(k==0 && g.Locked(u)){this.Stamp(u.side==0?"fx2":"fx3",x,y,this.cam.Scale(132));}
+            return;
+        }
+        int sz=this.cam.Scale(k==0?212:(k==1?172:(k==2?(u.style==0?98:107):(u.IsGuard()?72:53))));
+        if(layer==1){
+            if(this.models){
+                if(k==1){this.actors.Beacon(u,now,seen);return;}
+                bool highlight=me && !this.lineup && this.crowded;
+                if(highlight){this.actors.KeyLight(true);}
+                this.actors.Render(u,g.tick-1+alpha,alpha,wx,wy);
+                if(highlight){this.actors.KeyLight(false);}
+                return;
+            }
+            if(u.IsCannon()){this.FlatCannon(u,x,y,u.priorHeading+(u.heading-u.priorHeading)*alpha,0,1);return;}
+            if(k==5){
+                if(u.crowned){this.FlatCrown(u,x,y,now);return;}
+                for(int i=-1;i<=1;i+=2){
+                    for(int j=0;j<3;j++){this.Line(x,y-16,x+i*radius,y+12-j*19,color,5);}
+                    this.Ball(x+i*radius*3/4,y-28,radius/4,color);
+                }
+                this.Ball(x,y-24,radius/2,0xFF21293B);this.Ball(x,y-24,radius/2-4,color);
+                this.Image("pearl",x-14,y-70,28,44);return;
+            }
+            int sprite=k;if(k==2){sprite=u.style==2?5:(u.style>=3?u.style+4:2+u.style);} if(k>2){sprite=k+1;}
+            if(k<2){this.Image("u"+this.N(u.side)+this.N(sprite),x-sz/2,y-sz+sz/5,sz,sz);}
+            else {
+                int pose=0;
+                if(u.walk>0){int step=(int)(u.stride/(k==2?18:13))%4;pose=step==0?1:(step==2?2:0);}
+                if(u.swing>0){pose=u.swing>7?3:4;}
+                if(u.cast>0){pose=u.cast>8?3:4;}
+                int lift=pose==1 || pose==2?2:0;
+                CDraw.BlitImageSrcKey(this.c,this.sprites.Frame(u.side,sprite,pose,u.facing),x-sz/2,y-sz*231/256-lift,sz,sz,0,0,256,256);
+            }
+            if(u.ward>0){
+                if(!this.crowded || me){this.Image("fx1",x-radius-14,y-radius*2-22,radius*2+28,radius*2+28);}
+            }
+            if(u.flash>2 && k!=1 && k<3){this.Ball(x,y-18,10,0x60FFF2B4);}
+            return;
+        }
+        if(this.lineup){return;}
+        if(!seen){return;}
+        if(k==1){this.Sentry(g,u,now,layer);}
+        if(k==1 || k==3 || k==4){this.Chips(u,now-u.struckAt,wx,wy);}
+        if(u.barrier>0 && (!this.crowded || me)){
+            int r=this.cam.Scale(51);
+            this.Ring(x,y-r,r,0x882DFFC4,3);this.Ring(x,y-r,r+3,0x9198FFEC,1);
+        }
+        if(u.rapid>0){this.Oval(x,y,this.cam.Scale(34),0xFFFFB13D,2);}
+        if(u.empowered>0){
+            for(int i=0;i<4;i++){
+                double theta=(g.tick+alpha)*0.12+i*1.5707963;
+                int sx=x+this.cam.Scale((int)(31*Math.Cos(theta)));int sy=y+this.cam.Scale((int)(22*Math.Sin(theta)-6));
+                this.Ball(sx,sy,7,0x88FF690A);this.Ball(sx,sy,3,0xFFFFEBA2);
+            }
+        }
+        bool elite=u.IsCannon() || u.IsGuard();
+        int width=k<2?110:(k==2?76:(elite?48:32));int top=y-(k<2?sz*4/5+13:sz*4/5+8);
+        if(this.models){
+            if(u.ward>0){
+                if(!this.crowded || me){this.Image("fx1",x-radius-14,y-radius*2-22,radius*2+28,radius*2+28);}
+            }
+            if(u.flash>2 && (k==0 || k==2 || k==5)){this.Ball(x,y-30,10,0x60FFF2B4);}
+            double high=k==5?(u.crowned?233:128):(k==0?214:(k==1?225:(k==2?137:(u.IsGuard()?100:73))));
+            top=this.cam.AtY(wy,high)-10;x=this.cam.AtX(wx,wy,high);
+        }
+        if(k<2 && u.side==1 && !g.Sees(0,u.x,u.y)){return;}
+        if(top<4 || x<0 || x>1280){return;}
+        if(k==5){
+            if(!this.models){top=y-(u.crowned?this.cam.Scale(94):89);}
+            int half=u.crowned?90:57;
+            this.Bar(x-half,top,half*2,7,u.life,u.cap,color);
+            if(u.crowned){this.Box(x-1,top-1,2,9,this.gold);}
+            this.Tag(u.CampName()+"   "+this.N(u.life),x,top-24,16,u.crowned?this.gold:this.white);return;
+        }
+        if(k==2){
+            this.owners[this.barCount]=u;this.barX[this.barCount]=x;this.barY[this.barCount]=top;this.barCount++;return;
+        }
+        this.Bar(x-width/2,top,width,k>=3?4:7,u.life,u.cap,color);
+        if(k<2 && top>=31){
+            int bonus=g.SiegeBonus(u);
+            if(bonus>0){
+                this.Box(x-66,top-26,132,24,0xEB081A2B);
+                this.Mid((u.side==0?"敌方普攻":"我方普攻")+" +"+this.N(bonus)+"%",x,top-25,15,u.side==0?this.coral:this.gold);
+            }
+        }
+        if(elite){
+            this.Box(x-40,top-7,16,17,this.ink);
+            this.Mid(u.IsCannon()?"炮":"卫",x-32,top-8,13,this.gold);
+            if(u.IsCannon() && u.swing>7){this.Box(x-24,top+9,width*(21-u.swing)/13,2,this.gold);}
+        }
+        if(k==1 || k==3 || k==4){
+            double age=now-u.struckAt;
+            if(age<21 && u.beforeHit>u.life){
+                int left=width*u.life/u.cap;
+                int delta=width*u.beforeHit/u.cap-left;
+                int size=(int)(delta*(1-FallPose.Ease((age-5)/16)));
+                if(size>0){this.Box(x-width/2+left,top,size,k==1?7:4,age<5?0xFFFFFAD6:0xFFEDAF72);}
+            }
+            if(k==1){
+                for(int j=1;j<5;j++){this.Box(x-width/2+width*j/5,top,1,7,0xCA152337);}
+                Fighter tracked=g.SeenLock(u);
+                if(tracked!=null){
+                    int span=tracked.role==2?width-29:width;
+                    int fill=span*(u.period-u.reload)/u.period;
+                    this.Box(x-width/2-2,top+8,width+4,6,this.ink);
+                    if(fill>0){this.Box(x-width/2,top+9,fill,3,tracked==g.me?this.gold:color);}
+                    if(tracked.role==2){
+                        for(int j=0;j<3;j++){
+                            this.Box(x+width/2-29+j*10,top+8,10,6,this.ink);
+                            this.Box(x+width/2-28+j*10,top+9,7,3,j<u.heat?this.gold:0xFF405468);
+                        }
+                    }
+                }
+            }else if(u.side==1 && g.me.life>0 && g.me.Distance(u.x,u.y)<=g.me.reach){
+                int pending=g.PendingDamage(g.me,u);
+                if(pending>u.barrier){
+                    int cut=width*Math.Max(0,u.life+u.barrier-pending)/u.cap;
+                    this.Box(x-width/2+cut,top,width*u.life/u.cap-cut,4,0xFF925462);
+                }
+                int hint=g.FarmHint(u,pending);
+                if(hint>0){
+                    int arrow=hint==2?this.cyan:this.gold;
+                    this.Box(x-width/2,top+5,width,2,arrow);
+                    this.Line(x-5,top-10,x,top-5,this.ink,5);this.Line(x,top-5,x+5,top-10,this.ink,5);
+                    this.Line(x-5,top-10,x,top-5,arrow,3);this.Line(x,top-5,x+5,top-10,arrow,3);
+                }
+            }
+        }
+        if(k==0 && y+sz/5<536){this.Tag(g.Locked(u)?"护盾生效":"核心暴露",x,y+sz/5+4,16,this.white);}
+    }
+    // Heroes arrive back to front. Reserve room for the closest bar first.
+    void HeroBars(Battle g){
+        this.barBattle=g;
+        for(int i=this.barCount-1;i>=0;i--){
+            Fighter u=this.owners[i];bool me=u==g.me;
+            int x=this.barX[i];int top=this.barY[i];int color=u.side==0?this.cyan:this.coral;
+            int right=u.tideTime>0 && u.tideSource==g.me?78:41;
+            for(int j=this.barCount-1;j>i;j--){
+                int dx=x-this.barX[j];if(dx< -right-60 || dx>104){continue;}
+                int gap=(this.owners[j]==g.me || this.owners[j].joining || this.owners[j]==g.priority)?37:21;
+                if(top>this.barY[j]-gap){top=this.barY[j]-gap;}
+            }
+            top=top<6?6:top;
+            if(this.barY[i]-top>13){this.Line(x,top+10,x,this.barY[i]+6,0x990A1624,3);this.Line(x,top+10,x,this.barY[i]+6,color,1);}
+            this.barY[i]=top;
+            if(me){this.Box(x-61,top-6,103,20,0xFFEEC775);this.Box(x-59,top-4,99,16,this.ink);}
+            this.Bar(x-38,top,76,7,u.life,u.cap,me?0xFF69FF98:color);this.Chip(g,u,x-38,top,76,7);
+            for(int n=100;n<u.cap;n+=100){this.Box(x-38+n*76/u.cap,top,1,4,0x99061922);}
+            this.Box(x-59,top-5,20,18,this.ink);this.Mid(this.N(u.level),x-49,top-6,14,me?this.gold:color);
+            if(me && u.reload>0 && g.attackInterval>=u.reload){
+                this.Box(x-38,top+9,76,3,this.ink);
+                int elapsed=g.attackInterval-u.reload;
+                this.Box(x-38,top+9,76*elapsed/g.attackInterval,3,this.cyan);
+                if(u.swing>7){
+                    this.Box(x-38,top+9,76*(u.swing-7)/u.drawTicks,3,this.gold);
+                }
+            }
+            if(me){
+                int incoming=0;int next=0;bool marked=false;
+                for(int j=5;j<=7;j++){
+                    Fighter tower=g.units[j];
+                    if(u.marked>0 && tower.life>0 && tower.Distance(u.x,u.y)<=tower.reach){marked=true;}
+                    if(g.SeenLock(tower)==u){next=tower.TowerPower(u);}
+                }
+                // Keep the incoming warning even if the firing tower is now rubble.
+                for(int j=0;j<g.fx.Count;j++){
+                    Ripple e=g.fx[j];
+                    if(e.tag==0 && e.target==u && e.source.role==1 && (e.windup==0 || e.source.life>0)){incoming=e.power;}
+                }
+                if(incoming>0 || marked || next>0){
+                    string title=incoming>0?"塔弹 "+this.N(incoming):(next>0?"锁定 "+this.N(next):"塔下仇恨");
+                    this.Box(x-41,top-32,82,22,incoming>0?0xF991211C:0xED65241A);
+                    this.Tag(title,x,top-31,15,incoming>0?this.white:this.gold);
+                }else{this.Tag("▼",x,top-28,18,this.gold);}
+            }
+            if(u.tideTime>0 && u.tideSource==g.me){this.Tag("潮印",x+59,top-9,14,this.cyan);}
+            if(g.me.streakTarget==u && g.me.stacks>0){
+                for(int j=0;j<3;j++){this.Ball(x+45+j*9,top+3,4,this.ink);this.Ball(x+45+j*9,top+3,3,j<g.me.stacks?this.gold:0xFF536373);}
+            }
+            if(u==g.priority){this.Tag("集火  "+this.N((g.orderTime+49)/50)+" 秒",x,top-28,16,this.gold);}
+            if(u.joining){this.Tag("支援",x,top-26,15,this.cyan);}
+            if(u.barrier>0){this.Box(x-38,top-5,76*u.barrier/140,4,0xFF87FFE0);}
+            if(this.crowded && !me && u.ward>0){
+                this.Box(x-38,top+8,76,4,this.ink);this.Box(x-37,top+9,74,2,0xFF89FFA2);
+            }
+            if(me && g.Concealed(1,u)){this.Tag("隐蔽",x+62,top-9,15,0xFF99FFA4);}
+        }
+    }
+    int[] hues=new int[]{0xFF41DFFF,0xFFFF6C37,0xFFB186FF,0xFF51FFD8,0xFFFFC04C};
+    int Palette(int team,int style){
+        if(team!=0){return 1;}
+        return style==3?2:(style==6?3:(style==5 || style==1?4:0));
+    }
+    int Fade(int rgb,double strength){return (rgb & 0xFFFFFF) | ((int)(255*Math.Min(1.0,Math.Max(0.0,strength)))<<24);}
+    void Light(int x,int y,int r,int palette,bool star){
+        if(r>1){this.Image((star?"glint":"aura")+this.N(palette),x-r,y-r,r*2,r*2);}
+    }
+    // Paired shoulder ribbons follow the recorded bends in the path, even when the camera pans.
+    void Stream(Fighter u,double tick,int x,int y){
+        Motion m=u.motion;bool dash=tick-m.lastDash<10;
+        if(m.count<2 || (!dash && tick-m.lastRun>6)){return;}
+        int pal=this.Palette(u.side,u.style);int color=this.hues[pal];
+        double fade=Math.Min(1.0,1-(tick-(dash?m.lastDash:m.lastRun))/(dash?10:6));
+        int limit=dash?12:15;
+        int width=this.cam.Scale(dash?14:8);
+        if(!dash && m.count>=5){
+            EchoPose p=m.Back(4);double len=u.Distance(p.x,p.y);
+            if(len>6){
+                double dx=(u.x-p.x)/len;double dy=(u.y-p.y)/len;
+                for(int k=0;k<6;k++){
+                    double pulse=tick*0.073+k*0.618;pulse-=Math.Floor(pulse);
+                    double side=(k%2==0?1:-1)*(21+9*pulse+3*Math.Sin(3*pulse));
+                    double d=5+pulse*61;double z=u.y-d*dy+side*dx;
+                    int px=this.cam.XZ(u.x-d*dx-side*dy,z);int py=this.cam.Y(z)-this.cam.Scale(9+k*8);
+                    int cx=px-(int)(dx*this.cam.zoom*36);int cy=py-(int)(dy*this.cam.zoom*27);
+                    double light=Math.Sin(3.14159*pulse)*fade;
+                    this.Line(px,py,cx,cy,this.Fade(color,0.42*light),this.cam.Scale(4));
+                    this.Line(px,py,cx,cy,this.Fade(this.white,0.89*light),1);
+                    this.Ball(px,py,2,this.Fade(this.white,light));
+                }
+            }
+        }
+        for(int side=-1;side<=1;side+=2){
+            int px=x;int py=y;
+            for(int i=0;i<m.count && i<=limit;i++){
+                EchoPose p=m.Back(i);double f=1-i*1.0/limit;
+                if(i>0 && p.dash==0 && (dash || !p.fast)){break;}
+                double offset=side*(11+9*f+3*Math.Sin(tick*0.44-i*0.32+side));
+                double z=p.y-Math.Sin(p.angle)*offset;
+                int nx=this.cam.XZ(p.x+Math.Cos(p.angle)*offset,z);
+                int ny=this.cam.Y(z)-this.cam.Scale((int)(26+10*f+side*6+Math.Sin(p.dash*0.3927)*12));
+                if(i==0){nx+=x-this.cam.XZ(u.x,u.y);ny+=y-this.cam.Y(u.y);}
+                if(i>0 && (nx!=px || ny!=py)){
+                    this.Line(px,py,nx,ny,this.Fade(color,0.29*f*fade),1+(int)(width*f));
+                    this.Line(px,py,nx,ny,this.Fade(i<4?this.white:color,0.88*f*fade),1+(int)(this.cam.zoom*f*2));
+                }
+                if(i>0 && (p.tick+side*2)%6==0){this.Ball(nx,ny-i,2,this.Fade(color,f*fade));}
+                px=nx;py=ny;
+            }
+        }
+    }
+    void Wake(Ripple e,int x,int y,int tx,int ty,double age){
+        double dx=tx-x;double dy=ty-y;double dist=Math.Sqrt(dx*dx+dy*dy);
+        if(dist<5 || e.source.life<=0){return;}
+        int pal=this.Palette(e.side,e.source.style);int color=this.hues[pal];
+        double theta=Math.Atan2(dy,dx);double z=this.cam.zoom;
+        double t=Math.Max(0.0,age)/e.span;double f=1-t;
+        double along=Math.Min(1.0,e.source.Distance(e.x,e.y)/Math.Max(1.0,Math.Sqrt((e.tx-e.x)*(e.tx-e.x)+(e.ty-e.y)*(e.ty-e.y))));
+        if(age>=8){along=1;}
+        int a=x+(int)(dx*along);int b=y+(int)(dy*along);
+        int tailx=x+(int)(dx*along*t*t);int taily=y+(int)(dy*along*t*t);
+        this.Line(tailx,taily,a,b,this.Fade(color,0.22*f),1+(int)(z*30*f));
+        this.Line(tailx,taily,a,b,this.Fade(color,0.67*f),1+(int)(z*6*f));
+        this.Light(a,b,(int)(z*72*f),pal,false);
+        for(int i=0;i<12;i++){
+            double u=along*((i*7%12)/14.0+0.14);double v=(i%2==0?-1:1)*z*(15+(i*17)%28+t*14);
+            int px=x+(int)(dx*u-Math.Sin(theta)*v);int py=y+(int)(dy*u+Math.Cos(theta)*v*0.77-z*(i*13%34));
+            double stretch=Math.Min(dist*u,z*(14+i*3)*f);
+            this.Line(px,py,px-(int)(Math.Cos(theta)*stretch),py-(int)(Math.Sin(theta)*stretch),this.Fade(i%3==0?this.white:color,f*0.88),i%3==0?1:2);
+        }
+        if(age<9){this.Oval(x,y,(int)(z*(15+age*5)),this.Fade(color,0.75-age*0.082),2);}
+        if(age>=8){this.Oval(tx,ty,(int)(z*(18+Math.Sqrt(age-8)*12)),this.Fade(color,f),1+(int)(6*f));}
+    }
+    // Keep decisive impacts, then give each patch of screen one ordinary
+    // burst. Only visible contacts may displace another burst in the queue.
+    int bursts;
+    int[] burstX=new int[48];int[] burstY=new int[48];
+    bool ReserveBurst(Ripple e){
+        int x=this.cam.AtX(e.x,e.y,e.power);int y=this.cam.AtY(e.y,e.power);
+        if(x< -75 || x>1355 || y< -75 || y>795){return false;}
+        if(!e.personal && !e.lethal && !e.shattered){
+            for(int j=0;j<this.bursts;j++){
+                int dx=x-this.burstX[j];int dy=y-this.burstY[j];
+                if(dx*dx+dy*dy<6400){return false;}
+            }
+        }
+        if(this.bursts<48){this.burstX[this.bursts]=x;this.burstY[this.bursts]=y;this.bursts++;}
+        return true;
+    }
+    // Reuse the two paths for a translucent shard and its bright, rotating edge.
+    Path2D glass=new Path2D();
+    Path2D edge=new Path2D();
+    void Shards(int x,int y,double direction,double z,double t,bool small){
+        double f=1-t;double flight=1-f*f;
+        int count=small?4:8;
+        int cx=CDraw.MapX(x+this.ox);int cy=CDraw.MapY(y+this.oy);
+        double scale=CDraw.MapW(100)*0.01*z;
+        this.glass.Clear();this.edge.Clear();
+        for(int i=0;i<count;i++){
+            double sign=i%2==0?1.0:-1.0;
+            double a=direction+sign*(0.29+(i/2)*0.62+(i%2)*0.16);
+            double radius=scale*(19+(40+i*23%41)*flight);
+            double px=cx+Math.Cos(a)*radius;double py=cy+Math.Sin(a)*radius*0.8+scale*t*(66*t-42);
+            double angle=a+sign*(0.18+t*(3+i%4));
+            double size=scale*(9+i*7%6)*(1-t*t);
+            double dx=Math.Cos(angle)*size;double dy=Math.Sin(angle)*size;
+            double width=0.22+0.21*Math.Abs(Math.Cos(8*t+i));
+            this.glass.MoveTo(px+dx,py+dy).LineTo(px-dy*width,py+dx*width).LineTo(px-dx*0.72,py-dy*0.72).Close();
+            this.edge.MoveTo(px+dx,py+dy).LineTo(px-dx*0.72,py-dy*0.72).LineTo(px+dy*width*0.55,py-dx*width*0.55).Close();
+        }
+        this.c.FillPath(this.glass,this.Fade(0xFF17F3C6,1-t*t));
+        this.c.FillPath(this.edge,this.Fade(0xFFE3FFFA,1-t*t));
+    }
+    void Impact(Ripple e,double age){
+        double t=Math.Max(0.0,age)/e.span;double f=1-t;
+        bool strong=e.heavy || (e.lethal && e.power>=53);bool shield=e.blocked>0;
+        int pal=shield?3:this.Palette(e.side,e.element-1);int color=this.hues[pal];
+        bool small=this.crowded && !e.personal;
+        double z=this.cam.zoom*(e.personal?1.0:(small?0.47:0.73))*(strong?1.3:0.85);
+        // Project both points at contact height so the fan follows the hit even near screen edges.
+        int x=this.cam.AtX(e.x,e.y,e.power);int y=this.cam.AtY(e.y,e.power);
+        double direction=Math.Atan2(y-this.cam.AtY(e.ty,e.power),x-this.cam.AtX(e.tx,e.ty,e.power));
+        double reach=1.0-f*f*f;
+        if(t<0.63 && (!small || strong)){this.Light(x,y,(int)(z*(strong?97:75)*(1.0-t*1.5)),pal,true);}
+        if(shield){
+            if(e.shattered){
+                if(t<0.35){this.Ring(x,y,(int)(z*(16+31*reach)),this.Fade(this.white,1-t/0.35),2);}
+                this.Shards(x,y,direction,z,t,small);
+            }else{
+                this.Ring(x,y,(int)(z*(14+24*reach)),this.Fade(color,f*0.91),2);
+                this.Ring(x,y,(int)(z*(12+20*reach)),this.Fade(this.white,f*0.73),1);
+            }
+        }
+        if(strong && t<0.55 && (!this.crowded || e.personal)){
+            double a=direction+0.95;int dx=(int)(Math.Cos(a)*z*54*f);int dy=(int)(Math.Sin(a)*z*54*f);
+            this.Line(x-dx,y-dy,x+dx,y+dy,this.Fade(color,0.47*f),this.cam.Scale(6));
+            this.Line(x-dx,y-dy,x+dx,y+dy,this.Fade(this.white,f),2);
+        }
+        int count=small?2:(shield?4:(strong?15:(e.personal?9:5)));
+        for(int i=0;i<count;i++){
+            double a=direction+Math.Sin(i*17.8+e.x*0.025)*(i%3==0?3.1:1.44);
+            double length=z*(20+(i*29)%52);double dx=Math.Cos(a)*length;double dy=Math.Sin(a)*length;
+            double gravity=z*(t*t*48-38*t);int px=x+(int)(dx*reach);int py=y+(int)(dy*reach+gravity);
+            int tint=this.Fade(i%3==1?0xFFFFDF98:color,f*(i%2==0?1.3:1.0));
+            int tailX=px-(int)(dx*f*f*0.49);int tailY=py-(int)((dy-20*z)*f*f*0.49);
+            this.Line(px,py,tailX,tailY,tint,1+(int)(z*f*2));
+            if(i%2==0 && t<0.72){this.Line(px,py,(tailX+px)/2,(tailY+py)/2,this.Fade(this.white,f),1);}
+        }
+    }
+    int textCount;
+    int[] textX=new int[48];
+    int[] textY=new int[48];
+    int[] textHalf=new int[48];
+    // Keep simultaneous hits on separate tracks. Older labels retain their place.
+    int ClearText(int x,int y,int half,int sign){
+        int at=x;
+        for(int pass=0;pass<8;pass++){
+            int before=at;
+            for(int i=0;i<this.barCount;i++){
+                if(y<this.barY[i]-38 || y>this.barY[i]+15){continue;}
+                int left=this.barX[i]-63-half;int right=this.barX[i]+44+half;
+                if(at>left && at<right){at=sign>0?right:left;}
+            }
+            for(int i=0;i<this.textCount;i++){
+                int gap=half+this.textHalf[i]+5;
+                if(Math.Abs(y-this.textY[i])<31 && Math.Abs(at-this.textX[i])<gap){at=this.textX[i]+sign*gap;}
+            }
+            if(at==before){break;}
+        }
+        return at;
+    }
+    void NumberLabel(string value,int x,int y,int size,int color,double alpha){
+        this.Mid(value,x-1,y-1,size,this.Fade(this.ink,alpha));
+        this.Mid(value,x+1,y+2,size,this.Fade(this.ink,alpha));
+        this.Mid(value,x,y,size,this.Fade(color,alpha));
+    }
+    void FloatNumber(Ripple e,int x,int y,double age){
+        double t=Math.Max(0.0,age)/e.span;double f=1-t;double pop=Math.Exp(-age*0.22);
+        bool guard=e.power==0 && e.blocked>0;bool big=e.heavy || e.lethal;
+        int sign=e.x-e.tx>8?1:(e.x-e.tx< -8?-1:(e.side==0?1:-1));
+        x+=sign*(int)(this.cam.Scale(34)+e.lane*19+30*(1-f*f));
+        y-=this.cam.Scale(52)+(int)(46*(1-f*f))+e.lane*13;
+        int size=(big?23:17)+(int)(pop*(big?12:7));int color=guard?0xFF8CFFF1:(e.side==0?this.gold:this.coral);
+        string value=guard?"盾 "+this.N(e.blocked):this.N(e.power);
+        int half=guard?39:(e.power>=100?(big?32:23):(big?23:17));
+        if(e.tonic){
+            value=e.healing>0?"+"+this.N(e.healing):"疾风";
+            color=e.healing>0?0xFF77FFAD:this.cyan;half=32;
+        }
+        if(e.element==5){
+            value="+"+this.N(e.power)+" 金";color=0xFFFFD355;half=38;
+            y-=35;size=18+(int)(pop*5);
+        }
+        // A hit can consume the remaining shield and still take health. Reserve
+        // one combined slot so another hit cannot slip between the two amounts.
+        bool split=e.blocked>0 && e.power>0;
+        int healthHalf=half;
+        if(split){half+=30;x+=sign*30;}
+        int tx=this.ClearText(x,y,half,sign);
+        if(Math.Abs(tx-x)>66 || tx<half || tx>1280-half){
+            int above=this.ClearText(x,y-34,half,sign);
+            if(Math.Abs(above-x)<Math.Abs(tx-x)){tx=above;y-=34;}
+        }
+        x=tx;
+        if(this.textCount<48){
+            this.textX[this.textCount]=x;this.textY[this.textCount]=y;this.textHalf[this.textCount]=half;this.textCount++;
+        }
+        double alpha=Math.Min(1.0,4*f);
+        if(split){
+            this.NumberLabel("盾 "+this.N(e.blocked),x-healthHalf,y,17,0xFF8CFFF1,alpha);
+            x+=30;
+        }
+        this.NumberLabel(value,x,y,size,age<2 && !guard && e.element!=5?this.white:color,alpha);
+    }
+    void CrossCut(Ripple e,int x,int y,double age){
+        double t=Math.Max(0.0,age)/e.span;double f=1-t;int pal=this.Palette(e.side,3);
+        for(int k=0;k<2;k++){
+            int px=x;int py=y;
+            for(int i=0;i<=26;i++){
+                double frac=i/26.0;double a=k*3.14159+frac*3.84+2.85*(1-f*f);
+                double r=this.cam.zoom*(73+44*frac+6*t);int nx=x+(int)(Math.Cos(a)*r);
+                int ny=y+(int)(Math.Sin(a)*r*0.7)-this.cam.Scale(21+k*13);
+                if(i>0){double intensity=f*frac;
+                    this.Line(px,py,nx,ny,this.Fade(this.hues[pal],intensity*0.7),1+(int)(17*intensity*this.cam.zoom));
+                    this.Line(px,py,nx,ny,this.Fade(this.white,intensity*1.4),1+(int)(4*intensity));
+                }
+                px=nx;py=ny;
+            }
+            this.Light(px,py,(int)(this.cam.zoom*42*f),pal,true);
+        }
+    }
+    void Chip(Battle g,Fighter u,int x,int y,int width,int height){
+        int lost=u.motion.Chip(u,g.tick);if(lost<=0){return;}
+        int left=u.life*width/u.cap;int right=(u.life+lost)*width/u.cap;
+        if(right>width){right=width;}
+        if(right>left){this.Box(x+left,y,right-left,height,g.tick-u.motion.lostAt<4?0xFFFFF5C2:0xFFE6915E);}
+    }
+    void BladeTrail(Fighter u,bool right){
+        Motion m=u.motion;
+        if(m.count<2 || (u.style!=1 && u.style!=3 && u.style!=4)){return;}
+        int action=m.Back(0).action;
+        if(action==0 || (action>7 && m.Back(0).tick-m.cutAt>=12)){return;}
+        bool cut=u.cast==0 && u.swing>0;
+        if(cut && u.style==3 && right!=(u.form==1)){return;}
+        int tint=this.hues[this.Palette(u.side,u.style)];
+        WeaponPoint tip=right?m.Back(0).right:m.Back(0).left;
+        // A range bonus can put the contact beyond the rigid steel. Connect
+        // the blade to the actual impact for two ticks, never on a miss.
+        int contactAge=m.Back(0).tick-u.landed;
+        if(cut && tip.ready && contactAge>=0 && contactAge<2){
+            double gap=u.Distance(u.edgeX,u.edgeY);
+            double reach=u.Distance(tip.x,tip.z);
+            if(gap>reach+9 && gap<=u.reach+36){
+                int ax=this.cam.AtX(tip.x,tip.z,tip.h);int ay=this.cam.AtY(tip.z,tip.h);
+                int bx=this.cam.AtX(u.edgeX,u.edgeY,u.edgeH);int by=this.cam.AtY(u.edgeY,u.edgeH);
+                double fade=1-0.5*contactAge;
+                this.Line(ax,ay,bx,by,this.Fade(tint,fade*0.52),this.cam.Scale(7));
+                this.Line(ax,ay,bx,by,this.Fade(this.white,fade*0.94),this.cam.Scale(2));
+            }
+        }
+        int length=u.style==3?4:5;
+        int previous=0;
+        for(int i=1;i<m.count && i<=length;i++){
+            EchoPose old=m.Back(i);WeaponPoint tail=right?old.right:old.left;
+            if(!tip.ready || old.action==0 || (cut && old.tick<u.lastCut-1)){break;}
+            // At a lower render rate some simulation ticks have no mesh
+            // sample. Bridge a short gap, never join two different cuts.
+            if(!tail.ready){if(i-previous>=3){break;}continue;}
+            previous=i;
+            double f=(length+1-i)/(double)length;
+            int ax=this.cam.AtX(tip.x,tip.z,tip.h);int ay=this.cam.AtY(tip.z,tip.h);
+            int bx=this.cam.AtX(tail.x,tail.z,tail.h);int by=this.cam.AtY(tail.z,tail.h);
+            if((ax-bx)*(ax-bx)+(ay-by)*(ay-by)>5){
+                int cx=this.cam.AtX(tip.baseX,tip.baseZ,tip.baseH);int cy=this.cam.AtY(tip.baseZ,tip.baseH);
+                int dx=this.cam.AtX(tail.baseX,tail.baseZ,tail.baseH);int dy=this.cam.AtY(tail.baseZ,tail.baseH);
+                for(int j=3;j>=0;j--){
+                    double r=j*0.103;
+                    this.Line(ax+(int)((cx-ax)*r),ay+(int)((cy-ay)*r),bx+(int)((dx-bx)*r),by+(int)((dy-by)*r),this.Fade(tint,f*(0.43-j*0.1)),1+(int)(this.cam.zoom*7*f));
+                }
+                this.Line(ax,ay,bx,by,this.Fade(this.white,f*0.93),1+(int)(this.cam.zoom*f*1.9));
+            }
+            tip=tail;
+        }
+    }
+    void Projectile(Ripple e,int elapsed,double age,int color){
+        Fighter u=e.source;int style=u.role==2?u.style:-1;
+        double sx=e.x;double sz=e.y;double sh=u.role<2?(u.role==0?139:u.CrystalHeight(u.firedAt)):(u.role==2?79:38);
+        if(u.role==4 && this.models && u.staff.ready){
+            sx=u.staff.x;sz=u.staff.z;sh=u.staff.h;
+        }else if(u.IsCannon()){
+            sx+=Math.Sin(e.launch)*28;sz+=Math.Cos(e.launch)*28;sh=47;
+        }else if(u.role==4){
+            sx+=Math.Sin(e.launch)*18-Math.Cos(e.launch)*10;
+            sz+=Math.Cos(e.launch)*18+Math.Sin(e.launch)*10;sh=55;
+        }
+        double endH=e.target.ContactHeight();
+        if(this.models && (style==0 || style==5) && elapsed<u.motion.count){
+            WeaponPoint muzzle=u.motion.Back(elapsed).left;
+            if(muzzle.ready){sx=muzzle.x;sz=muzzle.z;sh=muzzle.h;}
+        }
+        double flight=age/Math.Max(1.0,e.span-1.0);
+        double arc=u.IsCannon()?57.0:(u.role==4?16.0:(style==2?44.0:(style==0?5.0:0.0)));
+        int pal=this.Palette(e.side,style);
+        if(style==5 || style==6){color=this.hues[pal];}
+        int x=this.cam.AtX(sx,sz,sh);int y=this.cam.AtY(sz,sh);
+        int px=x;int py=y;int a=x;int b=y;
+        // Sample the actual elevated path, including the curved tail on mage shots.
+        for(int i=4;i>=0;i--){
+            double t=Math.Max(0.0,flight-i*(style==2?0.085:0.063));
+            double wz=sz+(e.ty-sz)*t;double h=sh+(endH-sh)*t+4*t*(1-t)*arc;
+            a=this.cam.AtX(sx+(e.tx-sx)*t,wz,h);b=this.cam.AtY(wz,h);
+            if(i<4 && (a!=px || b!=py)){
+                this.Line(px,py,a,b,this.Fade(color,0.5-i*0.12),1+(int)(this.cam.zoom*(4-i)*(u.role==1?3.9:(style==5?2.7:1.6))));
+                this.Line(px,py,a,b,this.Fade(this.white,0.9-i*0.19),i<2?2:1);
+            }
+            if(i>0){px=a;py=b;}
+        }
+        if(style>=0){this.Light(a,b,this.cam.Scale(e.fiery?41:26),pal,false);}
+        double theta=Math.Atan2(b-py,a-px);
+        if(a==px && b==py){theta=Math.Atan2(this.cam.AtY(e.ty,endH)-y,this.cam.AtX(e.tx,e.ty,endH)-x);}
+        double dx=Math.Cos(theta)*this.cam.zoom;double dy=Math.Sin(theta)*this.cam.zoom;
+        if(u.IsCannon()){
+            this.Light(a,b,this.cam.Scale(29),pal,false);
+            this.Ball(a,b,this.cam.Scale(8),0xFF202433);this.Ring(a,b,this.cam.Scale(7),this.gold,2);
+            this.Ball(a,b,this.cam.Scale(4),color);this.Ball(a,b,this.cam.Scale(2),this.white);
+            if(age<6){
+                double f=1-age/6;
+                this.Light(x,y,(int)(this.cam.zoom*45*f),4,true);
+                int size=this.cam.Scale((int)(23+age*5));
+                CDraw.BlitImageSrc(this.c,"assets/dust.webp",x-size,y-size,2*size,2*size,(int)(f*7)*96,0,96,96);
+            }
+            return;
+        }
+        if(u.role==1 || u.role==4){
+            bool tower=u.role==1;
+            this.Light(a,b,this.cam.Scale(tower?38:14),pal,false);
+            if(tower){
+                int heat=Math.Max(0,(e.power-u.damage)/14);
+                if(heat>0){
+                    this.Light(a,b,this.cam.Scale(37+8*heat),4,true);
+                    this.Ring(a,b,this.cam.Scale(9+heat),0xFFFFDB7D,2);
+                }
+                for(int j=-1;j<=1;j+=2){
+                    this.Line(a,b,a-(int)(21*dx+j*dy*7),b-(int)(21*dy-j*dx*7),color,3);
+                }
+            }else if(age<2){this.Light(x,y,(int)(this.cam.zoom*(2-age)*10),pal,true);}
+            this.Ball(a,b,this.cam.Scale(tower?9:4),this.Fade(color,0.8));
+            this.Ball(a,b,this.cam.Scale(tower?5:2),tower?0xFFFFF3BB:this.white);return;
+        }
+        if(style==0){
+            int len=(int)Math.Min(28.0,age*19);int fx=a-(int)(dx*len);int fy=b-(int)(dy*len);
+            this.Line(a,b,fx,fy,0xFF275274,4);this.Line(a,b,fx,fy,this.white,2);
+            for(int k=-1;k<=1;k+=2){
+                this.Line(a,b,a-(int)(dx*8+k*dy*4),b-(int)(dy*8-k*dx*4),color,3);
+                if(len>15){this.Line(fx,fy,fx+(int)(dx*7+k*dy*3),fy+(int)(dy*7-k*dx*3),color,2);}
+            }
+        }else if(style==2){this.Ring(a,b,this.cam.Scale(7),color,2);}
+        if(style==5 && age<3){
+            double f=1-age/3;
+            this.Light(x,y,(int)(57*this.cam.zoom*f),4,true);
+            for(int j=-2;j<=2;j++){
+                double r=(j==0?33.0:17.0)*f;
+                this.Line(x,y,x+(int)(r*(dx-dy*j*0.32)),y+(int)(r*(dy+dx*j*0.32)),this.Fade(j==0?this.white:0xFFFFA130,f),1+(int)(5*f));
+            }
+        }else if(style>=0 && age<2){this.Light(x,y,(int)(31*this.cam.zoom*(1-age*0.5)),pal,true);}
+        this.Ball(a,b,style==5 || e.fiery?10:6,this.Fade(color,0.55));this.Ball(a,b,style==5?5:3,this.white);
+    }
+    void Effect(Ripple e,bool urgent,Fighter player){
+        int x=this.cam.XZ(e.x,e.y);int y=this.cam.Y(e.y);int tx=this.cam.XZ(e.tx,e.ty);int ty=this.cam.Y(e.ty);
+        if(x< -480 || y< -480 || x>1760 || y>1200){return;}
+        int t=e.span-e.time;int color=e.side==0?this.cyan:this.coral;
+        double age=Math.Max(0.0,t-1+this.blend);
+        if(e.tag==7){this.Impact(e,age);return;}
+        if(e.tag==6){this.FloatNumber(e,x,y,age);return;}
+        if(e.tag==0){
+            if(e.windup>0){return;}
+            if(e.fiery){color=0xFFFFB439;}
+            if(e.source.Melee()){
+                if(this.models && e.source.role==2){return;}
+                bool troop=e.source.role==3;
+                double r=e.source.Distance(e.target.x,e.target.y);
+                if(troop){r=Math.Min(e.source.IsGuard()?56.0:41.0,r);}
+                double theta=Math.Atan2(e.target.y-e.source.y,e.target.x-e.source.x);
+                int lx=0;int ly=0;
+                for(int i=0;i<=12;i++){
+                    double a=theta-1.12+(age/e.span)*1.55+i*0.097;
+                    double z=e.source.y+Math.Sin(a)*r;
+                    double h=troop?(e.source.IsGuard()?51-i*2:34-i):61-i;
+                    int px=this.cam.AtX(e.source.x+Math.Cos(a)*r,z,h);
+                    int py=this.cam.AtY(z,h);
+                    if(i>0){this.Line(lx,ly,px,py,e.side==0?0x6056CEFF:0x61FF5847,2+i/2);this.Line(lx,ly,px,py,i>8?this.white:color,2);}
+                    lx=px;ly=py;
+                }
+                return;
+            }
+            this.Projectile(e,t,age,color);
+        }else if(e.tag==1){
+            if(e.windup>0){return;}
+            double step=age/e.span;double tail=step-0.34;if(tail<0){tail=0;}
+            int a=this.cam.AtX(e.x+(e.tx-e.x)*step,e.y+(e.ty-e.y)*step,53);
+            int b=this.cam.AtY(e.y+(e.ty-e.y)*step,53);
+            int sx=this.cam.AtX(e.x+(e.tx-e.x)*tail,e.y+(e.ty-e.y)*tail,53);
+            int sy=this.cam.AtY(e.y+(e.ty-e.y)*tail,53);
+            this.Line(sx,sy,a,b,e.side==0?0x390F64F8:0x49FF3214,19);this.Line(sx,sy,a,b,e.side==0?0x8854D9FF:0xBAFF6B28,9);this.Line((sx+a)/2,(sy+b)/2,a,b,0xFFEBFFFF,3);
+            this.Ball(a,b,11,e.side==0?0x7733E8FF:0x93FF8630);this.Ball(a,b,5,this.white);
+        }else if(e.tag==3){
+            this.Wake(e,x,y,tx,ty,age);
+        }else if(e.tag==2){
+            if(e.element==0){
+                if(this.crowded){if(t<12){this.Oval(x,y,this.cam.Scale(10+t*3),this.Fade(0xFF7AFFAA,0.5*(1-t/12.0)),2);}}
+                else{this.Stamp("fx1",x,y,this.cam.Scale(10+t*5));}
+            }
+            else{
+                int tint=e.element==1?0xFFFFAC35:0xFF77FFAF;
+                this.Oval(x,y,this.cam.Scale(20+t*2),tint,2);
+                for(int i=0;i<8;i++){
+                    double a=i*0.7854+t*0.1;int px=x+this.cam.Scale(38)*(int)(100*Math.Cos(a))/100;
+                    int py=y+this.cam.Scale(26)*(int)(100*Math.Sin(a))/100-this.cam.Scale(t*3);
+                    this.Line(px,py,px,py-10,tint,2);if(e.element==3){this.Line(px-5,py-5,px+5,py-5,tint,2);}
+                }
+            }
+        }
+        else if(e.tag==4){this.AreaMark(e,urgent,player);}
+        else if(e.tag==5){
+            if(e.element==4){this.CrossCut(e,x,y,age);return;}
+            this.Spray(e,age);
+        }
+    }
+    void LaneMark(Ripple e,bool urgent,Fighter player){
+        if(e.side!=1 || (e.windup<=0 && !urgent) || (e.windup>0 && e.source.life<=0)){return;}
+        double f=this.Front(e);double dx=e.tx-e.x;double dz=e.ty-e.y;
+        double x=e.x+dx*f;double z=e.y+dz*f;
+        bool muted=this.crowded && !urgent;
+        if(muted && e.Deadline(player)==0){
+            // Dotted edges for a wind-up that currently misses the player.
+            double length=Math.Sqrt(dx*dx+dz*dz);if(length<0.01){return;}
+            for(int side=-1;side<=1;side+=2){
+                double ox=-dz*SkillPlan.HitWidth*side/length;double oz=dx*SkillPlan.HitWidth*side/length;
+                for(int i=0;i<12;i++){
+                    double a=i/12.0;double b=(i+0.52)/12.0;
+                    this.Guide(x+ox+dx*a,z+oz+dz*a,x+ox+dx*b,z+oz+dz*b,0x9CFF624B,1);
+                }
+            }
+            return;
+        }
+        this.Corridor(x,z,e.tx,e.ty,urgent?0xFFFF6442:(muted?0x89FF6453:0xCBFF6453),muted?0xBBFF8267:0xFFFFDF9C);
+        if(muted){return;}
+        if(e.windup>0){
+            double progress=(e.windupSpan-e.windup+this.blend)/e.windupSpan;
+            this.Guide(x,z,e.tx,e.ty,0xBDFF5334,2);
+            this.Guide(x,z,x+dx*progress,z+dz*progress,0xFFFFCA72,3);
+        }
+    }
+    // Only the earliest visible threat covering the player's feet gets gold accents.
+    void Warning(Ripple e,Fighter me){
+        if(e==null){return;}
+        int delay=e.Deadline(me);int accent=delay<=8?0xFFFFF2AD:0xFFFFAF61;
+        if(e.tag==1){
+            double offset=13+Math.Min(21.0,delay+1-this.blend);
+            double angle=Math.Atan2(e.ty-e.y,e.tx-e.x);double dx=Math.Cos(angle);double dz=Math.Sin(angle);
+            for(int side=-1;side<=1;side+=2){
+                double x=me.x-dz*offset*side;double z=me.y+dx*offset*side;
+                for(int k=-1;k<=1;k+=2){
+                    double ax=x+dx*k*8-dz*side*8;double az=z+dz*k*8+dx*side*8;
+                    this.Guide(x,z,ax,az,0xDC691824,6);this.Guide(x,z,ax,az,accent,3);
+                }
+            }
+            return;
+        }
+        double remaining=this.TimeLeft(e);
+        int x=0;int y=0;
+        for(int j=0;j<=64;j++){
+            double a=1.570796+j*0.09817477;double wz=e.y+Math.Sin(a)*e.radius;
+            int nx=this.cam.XZ(e.x+Math.Cos(a)*e.radius,wz);int ny=this.cam.Y(wz);
+            if(j>0){
+                bool lit=j<=32*(1-remaining) || j>64-32*(1-remaining);
+                this.Line(x,y,nx,ny,0xAD54152A,lit?6:4);
+                this.Line(x,y,nx,ny,lit?accent:0xDCFF4836,lit?3:2);
+            }
+            if(j%16==0 && j<64){
+                double dx=Math.Cos(a);double dy=Math.Sin(a);
+                for(int k=-1;k<=1;k+=2){
+                    int ax=nx+(int)(dx*13+k*dy*7);int ay=ny+(int)(dy*11-k*dx*7);
+                    this.Line(nx,ny,ax,ay,0xFF8D261D,6);this.Line(nx,ny,ax,ay,accent,3);
+                }
+            }
+            x=nx;y=ny;
+        }
+    }
+    void FlatFall(Fighter u,int x,int y,double t,double opacity){
+        FallPose f=u.fall;double down=FallPose.Ease(t);
+        if(u.IsCannon()){this.FlatCannon(u,x,y,f.pose.angle+f.turn*down,down,opacity);return;}
+        if(u.role==5){
+            this.Ball(x,y,this.cam.Scale(u.crowned?37:23),this.Fade(u.crowned?0xC196FF:(u.style==0?0xD38C43:0x6CEBBD),opacity*0.67));
+            return;
+        }
+        int sprite=u.role==2?(u.style==2?5:(u.style>=3?u.style+4:2+u.style)):u.role+1;
+        int size=this.cam.Scale(u.role==2?104:(u.IsGuard()?72:53));
+        int radius=CDraw.MapW(size)/2;
+        int angle=(int)(Math.Atan2(f.dx,-f.dz*0.75)*57.29578*down);
+        int py=y-(int)(size*(0.40-0.35*down));
+        if(this.c.PushLayer(CDraw.MapX(x+this.ox)-radius,CDraw.MapY(py+this.oy)-radius,radius*2,radius*2,(int)(opacity*1000),1000,angle)){
+            this.c.BlitImage(this.sprites.Frame(u.side,sprite,0,u.facing),0,0,radius*2,radius*2,0,0,256,256);
+            this.c.PopLayer();
+        }
+    }
+    void Remains(Fighter u,double time,int layer){
+        FallPose f=u.fall;double age=Math.Max(0.0,time-f.pose.tick);
+        double opacity=f.Opacity(age);if(opacity<0.004){return;}
+        double t=age/f.impact;double slide=f.Slide(age);
+        double wx=f.pose.x+f.dx*slide;double wz=f.pose.y+f.dz*slide;
+        int x=this.cam.XZ(wx,wz);int y=this.cam.Y(wz);
+        if(x< -340 || y< -340 || x>1620 || y>1060){return;}
+        if(layer==1){
+            if(this.models){this.actors.Fallen(u,age);}
+            else{this.FlatFall(u,x,y,t,opacity);}
+            return;
+        }
+        if(this.scene.gpu && !this.actors.Loaded()){this.actors.Prime(this.c,u);}
+        double down=FallPose.Ease(t);
+        int r=this.cam.Scale(u.role==2?24:(u.role==5?45:u.BodyRadius()-3));
+        for(int j=-1;j<=2;j++){
+            double d=(u.role==5?0.0:j*r*0.92*down);
+            int cx=x+(int)(f.dx*d);int cy=y+(int)(f.dz*d*0.75);
+            for(int k=0;k<3;k++){
+                int radius=r*(7+3*k)/10;
+                this.c.FillEllipseF(CDraw.MapX(cx+this.ox),CDraw.MapY(cy+this.oy),CDraw.MapW(radius),CDraw.MapW(radius*3/4),this.Fade(0x061325,opacity*(0.065+0.047*down)*(1-k*0.31)));
+            }
+        }
+        if(u.role!=2){return;}
+        double pulse=(age-f.impact)/16.0;
+        if(pulse>=0 && pulse<1){
+            this.Oval(x,y,this.cam.Scale((int)(22+43*Math.Sqrt(pulse))),this.Fade(0xDBE3C0,0.51*(1-pulse)),2);
+        }
+        if(age>f.fade){
+            for(int j=0;j<10;j++){
+                double life=(age-f.fade-j*3)/45.0;if(life<=0 || life>=1){continue;}
+                double a=j*2.4+life;double reach=(j%5-1)*15;
+                double z=wz+reach*f.dz+Math.Sin(a)*18;
+                int px=this.cam.AtX(wx+reach*f.dx+Math.Cos(a)*21,z,12+life*83);
+                int py=this.cam.AtY(z,12+life*83);
+                double glint=Math.Sin(life*3.14159);
+                this.Ball(px,py,this.cam.Scale(3),this.Fade(0x71D8FF,0.32*glint));
+                this.Ball(px,py,this.cam.Scale(1),this.Fade(0xEAFAFF,glint));
+            }
+        }
+    }
+    public bool fullLight=true;
+    public bool simpleShadows;
+    BattleLights flashes=new BattleLights();
+    public bool sunlit;
+    Fighter escorted;
+    void Map(Battle g){
+        this.escorted=null;
+        if(!this.lineup && g.priority==null && g.ping==0){
+            this.escorted=g.brain.AllyWave(g,g.brain.AllyPush(g));
+        }
+        Ripple urgent=this.lineup?null:g.Danger();
+        this.c.PushClipRect(CDraw.MapX(this.ox),CDraw.MapY(this.oy),CDraw.MapW(1280),CDraw.MapW(720));
+        this.cam.perspective=this.scene.gpu;
+        int count=0;int visibleHeroes=0;this.barCount=0;this.textCount=0;
+        for(int i=0;i<g.units.Count && count<256;i++){
+            Fighter u=g.units[i];if((u.life<=0 && u.role!=1) || !g.Visible(u)){continue;}
+            int a=this.cam.XZ(u.x,u.y);int b=this.cam.Y(u.y);if(a< -350 || a>1630 || b< -350 || b>1070){continue;}
+            int n=count;while(n>0 && g.units[this.order[n-1]].y>u.y){this.order[n]=this.order[n-1];n--;}
+            this.order[n]=i;count++;
+            if(u.role==2 && a>0 && a<1280 && b>0 && b<720){visibleHeroes++;}
+        }
+        this.crowded=visibleHeroes>=5;
+        if(this.scene.gpu){
+            this.scene.Prepare(this.c,this.cam,g,this.blend);
+            if(!this.actors.Loaded()){
+                this.actors.Prime(this.c,g.me);
+                for(int j=0;j<count;j++){this.actors.Prime(this.c,g.units[this.order[j]]);}
+            }
+        }
+        this.sunlit=this.scene.gpu && this.fullLight && !this.simpleShadows && this.actors.Shadows(this.c,this.cam,g,this.order,count,this.blend,this.scene.banks,this.scene.trees);
+        if(!this.scene.Ground(this.c,this.cam,this.ox,this.oy,g,this.sunlit || this.simpleShadows,this.order,count,this.blend)){
+        if(this.sunlit){this.c.ShadowClear();this.sunlit=false;}
+        int sx=(int)(this.cam.WorldX(0)*0.85+0.5);int sy=(int)(this.cam.WorldY(0)*0.6375+0.5);
+        int sw=(int)(1088.0/this.cam.zoom+0.5);int sh=(int)(612.0/this.cam.zoom+0.5);
+        if(sx+sw>4080){sx=4080-sw;}if(sy+sh>3060){sy=3060-sh;}
+        CDraw.BlitImageSrc(this.c,this.scene.SoftwareMap(),0,0,1280,720,sx,sy,sw,sh);
+        }
+        for(int i=0;i<8;i++){
+            double rx=g.valley.reedsX[i];double rz=g.valley.reedsY[i];
+            int px=this.cam.XZ(rx,rz);int py=this.cam.Y(rz);
+            if(px< -180 || px>1460 || py< -200 || py>920){continue;}
+            int w=this.cam.Scale(99);
+            this.Image("shadow",px-w,py-w*3/4,w*2,w*3/2);
+            if(!this.scene.gpu){
+                for(int j=0;j<196;j++){
+                    double a=j*2.4;double r=Math.Sqrt(j)*4.8;
+                    int bx=this.cam.XZ(rx+Math.Cos(a)*r,rz+Math.Sin(a)*r);int by=this.cam.Y(rz+Math.Sin(a)*r);
+                    this.Line(bx,by,bx+j%13-6,by-this.cam.Scale(32-j%14),j%3==0?0xFF97BD58:0xFF327E53,4);
+                }
+            }
+        }
+        for(int i=0;i<2;i++){
+            Fighter crab=g.CampUnit(i);int cx=this.cam.XZ(crab.x,crab.y);int cy=this.cam.Y(crab.y);
+            if(cx< -350 || cx>1630 || cy< -320 || cy>1040){continue;}
+            int tint=crab.crowned?0xFFC196FF:(i==0?0xFFFFB566:0xFF82FFCE);
+            if(crab.life>0){
+                if(!this.scene.gpu && g.Visible(crab)){for(int k=0;k<3;k++){
+                    int age=(g.tick+32*k)%96;
+                    this.Oval(cx,cy,this.cam.Scale(58+age),((98-age)<<24)|0x009DFFFF,2);
+                }}
+                if(this.range){this.Range(crab.x,crab.y,crab.reach,tint);}
+            }else{
+                string name=i==1?"碧壳":(g.tempo>0 && g.crownSpawn==0 && g.tick+crab.respawn>=g.SiegeTime()?"潮冠巨钳":"焰壳");
+                this.Tag(name+"  "+this.N((crab.respawn+49)/50)+" 秒后刷新",cx,cy-(crab.fall.Show(g,crab)?this.cam.Scale(70):0),16,tint);
+            }
+            if(g.signal==i && g.Visible(crab) && crab.anger==0){this.Range(crab.x,crab.y,121+g.tick%36,tint);}
+        }
+        if(this.scene.gpu){
+            this.scene.trees.Draw(this.c,this.scene.view,this.cam,this.sunlit || this.simpleShadows);
+            this.grass.Draw(this.c,this.scene.view,this.cam,g,this.order,count,this.blend);
+            this.mist.Draw(this.c,this.scene.view,g,this.cam);
+        }
+        if(this.range){
+            for(int i=0;i<8;i++){
+                double rx=g.valley.reedsX[i];double rz=g.valley.reedsY[i];
+                if(this.cam.XZ(rx,rz)>-160 && this.cam.XZ(rx,rz)<1440 && this.cam.Y(rz)>-160 && this.cam.Y(rz)<880){this.Range(rx,rz,70,0xCCADFC8A);}
+            }
+        }
+        if(g.beacon>0){
+            int bx=this.cam.XZ(g.beaconX,g.beaconY);int by=this.cam.Y(g.beaconY);
+            this.Stamp("fx2",bx,by,30);this.Image("pearl",bx-9,by-33,18,30);this.Tag(this.N((g.beacon+49)/50),bx,by+10,14,this.gold);
+        }
+        int x=this.cam.XZ(2400,2272);int y=this.cam.Y(2272);
+        if(!this.lineup && x> -90 && x<1370 && y> -80 && y<800 && g.Sees(0,2400,2272)){
+            if(g.pearl==0){this.Stamp("fx2",x,y,54);this.Image("pearl",x-14,y-54+(int)(Math.Sin(this.clock*0.09)*4.0),28,47);this.Tag("潮珠",x,y+20,15,this.white);}
+            else if(this.skill<0 && urgent==null){this.Tag(this.N((g.pearl+49)/50)+"s",x,y,18,this.white);}
+        }
+        if(this.aiming && g.me.life>0){
+            double tx=this.cam.GroundX(this.mx,this.my);double ty=this.cam.WorldY(this.my);double d=g.me.Distance(tx,ty);
+            if(d>285){tx=g.me.x+(tx-g.me.x)*285/d;ty=g.me.y+(ty-g.me.y)*285/d;}
+            this.Range(g.me.x,g.me.y,285,0xAAEDCBFF);this.Range(tx,ty,112,0xFFD188FF);
+        }
+        if(g.moving && g.focus==null){
+            int tx=this.cam.XZ(g.aimX,g.aimY);int ty=this.cam.Y(g.aimY);
+            this.Oval(tx,ty,12,g.attackMove?this.cyan:this.gold,3);
+            if(g.attackMove){this.Line(tx-5,ty-5,tx+5,ty+5,this.white,2);this.Line(tx+5,ty-5,tx-5,ty+5,this.white,2);}
+        }
+        this.markedGround=false;
+        if(this.scene.gpu){this.SpellGround(g,urgent);}
+        for(int layer=0;layer<3;layer++){
+            if(layer==1){
+                if(this.sunlit){this.actors.Contacts(this.c,this.scene.view);}
+                this.models=this.scene.gpu && this.actors.Begin(this.c,this.scene.view,this.cam,false);
+                if(this.models && this.fullLight){this.flashes.Apply(this.c,g,this.cam,this.blend);}
+            }
+            if(layer<2 && !this.lineup){
+                double now=g.tick-1+this.blend;
+                for(int j=0;j<g.fallenTroops.Length;j++){
+                    Fighter troop=g.fallenTroops[j];
+                    if(troop!=null && troop.fall.Show(g,troop)){this.Remains(troop,now,layer);}
+                }
+                for(int j=g.heroStart;j<g.troopStart;j++){
+                    Fighter fallen=g.units[j];
+                    if(fallen.fall.Show(g,fallen)){this.Remains(fallen,now,layer);}
+                }
+            }
+            if(layer==1 && this.models && !this.lineup){
+                double time=g.tick-1+this.blend;int budget=10;
+                if(g.me.life>0){budget-=this.actors.Echoes(g.me,time,4);}
+                for(int j=0;j<count && budget>0;j++){
+                    Fighter hero=g.units[this.order[j]];
+                    if(hero.role==2 && hero!=g.me){budget-=this.actors.Echoes(hero,time,budget>2?2:budget);}
+                }
+            }
+            for(int i=0;i<count;i++){this.Unit(g,g.units[this.order[i]],layer);}
+            if(layer==1 && this.models){
+                this.flashes.Clear(this.c);this.actors.End();
+                if(!this.lineup){
+                    for(int j=0;j<count;j++){
+                        Fighter fighter=g.units[this.order[j]];if(fighter.role!=2){continue;}
+                        this.BladeTrail(fighter,false);if(fighter.style==3){this.BladeTrail(fighter,true);}
+                    }
+                }
+            }
+            if(layer==2){
+                this.HeroBars(g);this.Selection(g);
+                if(this.crowded && !this.lineup && g.me.life>0){
+                    double a=g.me.Blend(this.blend);double z=g.me.DrawY(a);
+                    int x=this.cam.XZ(g.me.DrawX(a),z);int y=this.cam.Y(z)+this.cam.Scale(34);
+                    this.Line(x-10,y+7,x,y,this.ink,6);this.Line(x+10,y+7,x,y,this.ink,6);
+                    this.Line(x-10,y+7,x,y,this.cyan,3);this.Line(x+10,y+7,x,y,this.cyan,3);
+                }
+            }
+            if(layer==1 && this.crowded){
+                this.bursts=0;
+                for(int j=0;j<g.fx.Count;j++){
+                    Ripple e=g.fx[j];
+                    if(e.tag==7 && (e.personal || e.lethal || e.shattered) && (e.side==0 || g.Sees(0,e.x,e.y))){this.ReserveBurst(e);}
+                }
+            }
+            for(int j=0;j<g.fx.Count;j++){
+                Ripple e=g.fx[j];
+                if(layer==0 && e.tag==1 && e.side==1 && g.Sees(0,e.x,e.y)){this.LaneMark(e,e==urgent,g.me);}
+                if(layer==1 && e.tag==4 && e.time<=e.warningSpan && (e.side==0 || g.Sees(0,e.x,e.y))){
+                    if(e.element==1){this.Shell(e);}
+                    if(e.pulse>0 && (!this.crowded || e==urgent || e.source==g.me)){this.PulseNumber(e);}
+                }
+                bool under=e.tag==2 || e.tag==3 || e.tag==4 || (e.tag==5 && e.element!=4);
+                if(layer!=(e.tag==6?2:(under?0:1))){continue;}
+                // Losing the last source of vision must not erase the player's final hit.
+                bool finalHit=e.lethal && (e.tag==6 || (e.tag==7 && e.personal)) && g.me.life<=0 && e.x==g.me.fall.pose.x && e.y==g.me.fall.pose.y;
+                if(e.side!=0 && !finalHit && !g.Sees(0,e.x,e.y)){continue;}if(e.tag==3 && (e.source.life<=0 || !g.Visible(e.source))){continue;}
+                if(this.crowded && e.tag==7 && !e.personal && !e.lethal && !e.shattered && !this.ReserveBurst(e)){continue;}
+                this.Effect(e,e==urgent,g.me);
+            }
+            if(layer==0 && this.skill>=0 && !this.lineup){this.SkillGuide(g);}
+            if(layer==1 && !this.lineup){this.BarrageNumbers();this.Warning(urgent,g.me);}
+        }
+        this.c.PopClipRect();
+    }
+    void Radar(Battle g){
+        this.Frame(1069,509,206,206,0xFFB59A63,this.ink);this.Image("mini",1072,512,200,200);
+        if(g.pearl==0 && g.Sees(0,2400,2272)){this.Ball(1172,607,3,this.gold);}
+        if(g.beacon>0){this.Ring(1072+(int)(g.beaconX/24),512+(int)(g.beaconY/24),18,this.gold,1);}
+        for(int i=0;i<8;i++){this.Ball(1072+(int)(g.valley.reedsX[i]/24),512+(int)(g.valley.reedsY[i]/24),3,0xFF95C957);}
+        for(int i=0;i<2;i++){
+            Fighter crab=g.CampUnit(i);int x=1072+(int)(crab.x/24);int y=512+(int)(crab.y/24);
+            if(g.lookout[i]>0){this.Ring(x,y,24,g.keeper[i]==0?this.cyan:this.coral,1);}
+            int hue=crab.life==0?0xFF657681:(i==0?0xFFFFB566:0xFF82FFCE);
+            if(crab.crowned && crab.life>0){hue=0xFFC196FF;this.Ring(x,y,9,this.gold,2);}
+            this.Ball(x,y,7,this.ink);this.Ring(x,y,5,hue,2);
+            if(crab.life>0){this.Ball(x,y,2,hue);}
+            if(g.signal==i){this.Ring(x,y,8+g.tick%35/3,hue,2);}
+        }
+        for(int i=g.units.Count-1;i>=0;i--){
+            Fighter u=g.units[i];if(u.role==5 || u.life<=0 || !g.Visible(u)){continue;}
+            int x=1072+(int)(u.x/24);int y=512+(int)(u.y/24);
+            int color=u.side==0?this.cyan:this.coral;
+            if(u.IsCannon()){
+                this.Box(x-4,y-4,8,8,this.ink);this.Box(x-3,y-3,6,6,color);this.Box(x-1,y-1,2,2,this.gold);continue;
+            }
+            if(u.IsGuard()){this.Ball(x,y,4,this.ink);this.Ball(x,y,3,color);this.Ball(x,y,1,this.gold);continue;}
+            int r=u.role==0?6:(u.role==1?4:(u.role==2?5:2));
+            if(u.role<3){this.Ball(x,y,r+1,this.ink);}
+            this.Ball(x,y,r,u==g.me?0xFF69FF98:color);
+            if(u==g.me){this.Ring(x,y,7,this.white,1);}
+            if(u==g.priority){this.Ring(x,y,9+g.tick%24/6,this.gold,2);}
+            if(u.joining){this.Ring(x,y,7,this.cyan,1);}
+        }
+        int left=1072+(int)(this.cam.GroundX(0,0)/24);int top=512+(int)(this.cam.WorldY(0)/24);
+        int right=1072+(int)(this.cam.GroundX(1280,0)/24);int bottom=512+(int)(this.cam.WorldY(720)/24);
+        int nearL=1072+(int)(this.cam.GroundX(0,720)/24);int nearR=1072+(int)(this.cam.GroundX(1280,720)/24);
+        this.Line(left,top,right,top,-1,1);this.Line(nearL,bottom,nearR,bottom,-1,1);
+        this.Line(left,top,nearL,bottom,-1,1);this.Line(right,top,nearR,bottom,-1,1);
+        Fighter push=g.brain.AllyPush(g);
+        if(push!=null && g.priority==null && g.ping==0){
+            int x=1072+(int)(push.x/24);int y=512+(int)(push.y/24);
+            Fighter wave=this.escorted;
+            if(wave!=null){
+                int wx=1072+(int)(wave.x/24);int wy=512+(int)(wave.y/24);
+                this.Ring(wx,wy,8,this.ink,4);this.Ring(wx,wy,8,this.cyan,2);
+            }
+            this.Ring(x,y,12,this.ink,4);this.Ring(x,y,12,this.gold,2);
+            string target=push.role==0?"敌方核心":(push.lane==0?"上路塔":(push.lane==1?"下路塔":"中路塔"));
+            this.Box(1070,451,204,28,0xEB081A2B);
+            int accent=wave==null?this.gold:this.cyan;
+            this.Box(1070,451,3,28,accent);
+            this.Mid((wave==null?"队友推进":"护送兵线")+"  ·  "+target,1172,454,15,accent);
+        }
+        this.Box(1070,481,204,26,0xD407192B);this.Mid(this.cam.locked?"跟随  ·  滚轮缩放  /  Y 解锁":"自由镜头  ·  空格回到英雄",1172,484,14,this.white);
+    }
+    // Keep the same pairs and key order across the shop, HUD and score table.
+    void Pair(Battle g,Fighter u,int i,int x,int y,bool hud){
+        Relic r=g.relics[i];int size=hud?32:26;int step=hud?37:29;
+        if(u.forged[i]){
+            if(!hud){this.Image("arc"+this.N(i),x+13,y,27,27);return;}
+            int cd=u.relicCD[i];int edge=cd>0?0xFF425161:(this.PickSlot()==i?this.white:this.gold);
+            this.Frame(x,y,73,34,edge,0xFF102639);this.Image("arc"+this.N(i),x+2,y+2,30,30);
+            if(cd>0){this.Box(x+2,y+2,30,30,0x9F061126);this.Mid(this.N((cd+49)/50),x+17,y+6,16,this.white);}
+            this.Mid(r.key,x+51,y+4,18,cd>0?this.pale:this.gold);return;
+        }
+        for(int k=0;k<2;k++){
+            int part=k==0?r.left:r.right;int px=x+k*step;
+            if(hud){this.Frame(px,y,size+2,size+2,0xFF415669,this.ink);}
+            if(u.items[part-1]){this.Image("item"+this.N(part),px+1,y+1,size,size);}
+        }
+    }
+    void Hud(Battle g){
+        Fighter p=g.me;
+        this.Image("crown",417,0,446,66);
+        for(int i=0;i<2;i++){
+            int x=i==0?451:738;int color=i==0?this.cyan:this.coral;Fighter core=g.units[i*4];
+            this.Bar(x,30,90,5,core.life,core.cap,color);
+            int seconds=g.TideSeconds(core);
+            string status=seconds>0?this.N(seconds)+" 秒":"塔 "+this.N(g.Towers(i));
+            this.Mid((i==0?"苍潮":"赤礁")+"  "+status,x+45,4,16,seconds>0 && seconds<=10?this.gold:color);
+        }
+        this.Mid(this.N(g.blue),569,4,24,this.cyan);this.Mid(this.Time(g.tick/50),640,6,21,this.white);this.Mid(this.N(g.red),711,4,24,this.coral);
+        this.Image("enamel",0,588,1068,132);
+        this.Image("hero"+this.N(p.heroId),11,626,81,81);this.Ring(51,666,41,this.gold,2);
+        this.Text(g.HeroName(p.heroId)+"   Lv."+this.N(g.rank),108,629,19,this.gold);
+        this.Bar(108,660,208,17,p.life,p.cap,0xFF229773);this.Chip(g,p,108,660,208,17);this.Tag(this.N(p.life)+" / "+this.N(p.cap),212,657,15,this.white);
+        if(p.barrier>0){this.Box(108,653,208*p.barrier/140,4,0xFF87FFE0);this.Text("+"+this.N(p.barrier),263,628,16,0xFF87FFE0);}
+        int xp=p.level==10?1050:g.Experience(p)-(p.level-1)*1050;
+        this.Box(108,680,208,3,0xFF354358);this.Box(108,680,208*xp/1050,3,this.gold);
+        if(p.heroId==1 && p.window>0){this.Tag("回震就绪",53,682,14,this.gold);}
+        this.Text("击败 "+this.N(g.kills)+"   阵亡 "+this.N(g.deaths)+"   补刀 "+this.N(g.farm),108,685,15,this.pale);
+        for(int k=0;k<4;k++){
+            int x=359+k*91;
+            bool known=p.Knows(k);bool learn=!known && p.Available(k);
+            this.Frame(x,628,57,57,p.life<=0 || !p.Available(k) || g.cd[k]>0?0xFF51647F:(learn?this.cyan:this.gold),this.ink);
+            string icon="skill"+this.N(k);
+            if(p.style>=5){icon="duo"+this.N((p.style-5)*4+k);}
+            if(p.style>=2 && p.style<=4 && (k==0 || k==3)){icon="arc"+this.N(1+p.style+k);}
+            this.Image(icon,x+3,631,51,51);
+            if(p.life<=0 && g.cd[k]==0){
+                this.Box(x+2,630,53,53,0x99081527);
+            }else if(learn){
+                this.Frame(x+33,626,24,24,this.cyan,this.PickLearn(p,k)?this.white:this.cyan);
+                this.Mid("+",x+45,622,22,this.ink);
+            }else if(!known){
+                this.Box(x+2,630,53,53,0xCB081527);
+                this.Mid(this.N(k==3?6:p.level+1)+" 级",x+28,642,16,this.pale);
+            }else if(g.cd[k]>0){
+                int ticks=g.cd[k];string label=ticks<=45?"0."+this.N((ticks+4)/5):this.N((ticks+49)/50);
+                this.Box(x+2,630,53,53,0xCC081527);this.Mid(label,x+28,641,22,ticks<=50?this.gold:this.white);
+                this.Box(x+3,680,51*(g.duration[k]-ticks)/g.duration[k],3,this.cyan);
+            }
+            if(this.skill==k){
+                this.Box(x,628,57,3,this.cyan);this.Box(x,682,57,3,this.cyan);
+                this.Box(x,628,3,57,this.cyan);this.Box(x+54,628,3,57,this.cyan);
+                this.Tag("▼",x+28,605,17,this.cyan);
+            }
+            if(g.queuedSlot==k){
+                this.Box(x,628,57,19,0xED09505C);this.Mid("预备",x+28,628,14,0xFFBAFFEF);
+                this.Box(x,628,3,57,this.cyan);this.Box(x+54,628,3,57,this.cyan);
+            }
+            this.Box(x-5,669,22,20,this.ink);this.Mid(this.hot[k],x+6,668,15,this.gold);
+            this.Mid(this.names[p.style*4+k],x+28,690,14,this.pale);
+        }
+        this.Image("item9",733,626,26,26);this.Text(this.N(g.gold),765,626,18,this.gold);
+        this.Text("P  商店",878,626,17,this.gold);
+        for(int i=0;i<3;i++){this.Pair(g,p,i,732+i*79,656,true);}
+        this.Text("D  红药 ×"+this.N(g.me.potions[0]),734,693,14,0xFFFFA095);
+        this.Text("T  疾风 ×"+this.N(g.me.potions[1]),823,693,14,this.cyan);
+        if(g.me.potionCD>0){this.Text(this.N((g.me.potionCD+49)/50)+" 秒",922,693,14,this.white);}
+        this.Image("pearl",1009,625,24,40);this.Mid("F  潮灯",1022,671,15,this.gold);
+        this.Mid(g.scouting>0?this.N((g.scouting+49)/50)+" 秒":"侦察",1022,692,14,this.pale);
+        this.Radar(g);
+        if(g.blueSize>1){
+            if(g.priority!=null){this.Box(8,67,215,29,0xDD101F2E);this.Text("Z  集火  "+g.HeroName(g.priority.heroId)+"   "+this.N((g.orderTime+49)/50)+" 秒",17,71,15,this.gold);}
+            else if(g.tick<550 && p.life>0){this.Tag("指向敌方英雄按 Z 集火",112,68,15,this.white);}
+        }
+        if(this.muted){this.Tag("M  开启声音",61,40,14,this.white);}
+        if(g.practice){this.Tag("满装练习",174,40,15,this.gold);}
+        if(g.tempo>0){this.Tag(this.paceNames[g.tempo]+"  ·  "+(g.tick>=g.TideTime()?"涨潮中":this.Time((g.TideTime()-g.tick+49)/50)+" 后涨潮"),309,40,14,this.gold);}
+        this.Box(8,8,300,28,0xB8091A2B);this.Text(this.Matchup(g)+"  ·  "+this.levels[g.difficulty]+" AI  ·  Tab 战绩  ·  Esc 暂停",17,12,15,this.white);
+        int next=g.tick/g.WavePeriod()+1;
+        int until=next*g.WavePeriod()-g.tick;
+        if(g.CannonWave(next) && until<=250){
+            this.Box(1078,74,194,25,0xD408192A);
+            this.Mid("炮车波  ·  "+this.N((until+49)/50)+" 秒后出发",1175,76,15,this.gold);
+        }
+        for(int i=0;i<2;i++){
+            Fighter c=g.CampUnit(i);int y=9+i*31;
+            bool crown=i==0 && ((c.crowned && c.life>0) || g.crownTime>0);
+            int tint=crown?0xFFC196FF:(i==0?0xFFFFB566:0xFF82FFCE);
+            int blue=i==0?g.fury[0]:g.regen[0];int red=i==0?g.fury[1]:g.regen[1];
+            if(crown){blue=g.crownSide==0?g.crownTime:0;red=g.crownSide==1?g.crownTime:0;}
+            string label=crown?(g.crownTime>0?"攻城 +75%":"潮冠巨钳"):(i==0?"焰壳  进攻":"碧壳  恢复");
+            string status=c.life>0?(g.blueSize>1?"G 集结":"可争夺"):this.N((c.respawn+49)/50)+" 秒刷新";
+            if(i==0 && g.tempo>0 && g.crownSpawn==0 && g.tick>=g.SiegeTime()-1000 && blue+red==0 && g.signal!=0){
+                label="潮冠巨钳";tint=0xFFC196FF;
+                int delay=Math.Max(g.SiegeTime()-g.tick,c.respawn);
+                status=delay>0?this.N((delay+49)/50)+" 秒后":"即将出现";
+            }
+            if(g.signal==i){status="集结 "+this.N((g.ping+49)/50)+" 秒";}
+            if(blue>0 || red>0){status=(blue>0?"我方 ":"敌方 ")+this.N((blue+red+49)/50)+" 秒";}
+            this.Box(1078,y,194,29,0xD408192A);this.Box(1078,y,3,29,tint);
+            this.Text(label,1089,y+4,15,tint);
+            this.Mid(status,1228,y+4,15,red>0?this.coral:(blue>0?this.cyan:this.white));
+        }
+        string info="";
+        if(g.tick<420 && this.cam.locked){info="右键小地图赶往前线  ·  拆掉三座敌塔，再攻核心";}
+        if(g.crownTime>0 && g.tick-g.crownKill<300){
+            info=g.crownSide==0?"潮冠攻城  ·  护送小兵进圈，普攻对塔 +125%，对暴露核心 +175%":
+                "敌方获得潮冠  ·  优先清掉建筑射程内的敌兵，解除攻城加成";
+        }else if(g.tick>=g.SiegeTime() && g.tick<g.SiegeTime()+300){
+            info=g.tempo==0?"带兵攻城  ·  小兵进入暴露核心射程，普攻核心伤害翻倍":"带兵攻城  ·  小兵进圈，普攻对塔 +50%，对暴露核心 +100%";
+        }
+        int row=this.CampRow();
+        for(int i=0;i<2;i++){
+            Fighter crab=g.CampUnit(i);
+            double d=crab.Distance(this.cam.GroundX(this.mx,this.my),this.cam.WorldY(this.my));
+            if(this.cam.Mini(this.mx,this.my)){d=crab.Distance(this.cam.MiniX(this.mx),this.cam.MiniY(this.my));}
+            if((row==i || (row<0 && d<142)) && crab.life>0){
+                info=crab.crowned?"潮冠巨钳  ·  半血追加近身震荡  ·  带兵攻城额外 +75%  持续 60 秒":
+                    (i==0?"焰壳  ·  英雄伤害 +25%":"碧壳  ·  每秒恢复 11 生命")+"   持续 30 秒"+(g.tempo>0?"   河道视野 40 秒":"");
+                if(g.blueSize>1){info+="   G 集结";}
+            }
+        }
+        if(g.tick>=g.TowerTime() && (g.Towers(0)>0 || g.Towers(1)>0)){info="暴潮中 · 防御塔与暴露的核心持续受损";}
+        if(g.tick>=g.TideTime() && (g.Towers(0)==0 || g.Towers(1)==0)){
+            info="核心每秒损失 "+this.N(g.CoreErosion())+" 生命  ·  顶部倒计时仅计算涨潮，攻击会提前摧毁核心";
+        }
+        if(p.Points()>0){info="可学 "+this.N(p.Points())+" 个技能   ·   点 + 或按 Ctrl + 技能键学习   ·   直接施放也可学习";}
+        if(g.notice>0){info=g.message;}
+        if(p.life>0 && g.Concealed(1,p)){info="草丛隐蔽中    ·    右键锁敌或施放攻击技能可主动出击";}
+        if(g.holding){info="已停火   ·   移动、指定目标或施放技能恢复";}
+        if(row==0 && g.crownTime>0){
+            info=(g.crownSide==0?"我方":"敌方")+"带兵攻城  ·  普攻防御塔 +125%  ·  普攻暴露核心 +175%";
+        }else if(row==0 && g.tempo>0 && g.crownSpawn==0 && g.tick>=g.SiegeTime()-1000){
+            info="潮冠巨钳将在上游出现  ·  焰壳交战中将等到脱战回满或下次刷新";
+        }
+        if(this.hoverTower!=null && g.notice==0){
+            Fighter tower=this.hoverTower;
+            Fighter target=g.SeenLock(tower);
+            string status="未锁定";
+            if(target!=null){
+                string who=target==p?"你":(target.role==2?g.HeroName(target.heroId):target.TroopName());
+                status="锁定"+who+"   ·   下一发 "+this.N(tower.TowerPower(target))+" 基础伤害";
+                if(target==p){status+="   ·   出圈解除";}
+            }
+            info="敌塔 "+this.N(tower.life)+" / "+this.N(tower.cap)+"   ·   "+status;
+            if(g.tempo>0 && g.tick>=g.SiegeTime()){
+                int bonus=g.SiegeBonus(tower);
+                info+=bonus>0?"   ·   普攻 +"+this.N(bonus)+"%":"   ·   等兵进塔";
+            }
+        }
+        if(this.hoverTroop!=null && g.notice==0){
+            Fighter troop=this.hoverTroop;
+            int pending=g.PendingDamage(p,troop);
+            int hint=g.FarmHint(troop,pending);
+            string detail="攻击 "+this.N(troop.damage)+(troop.IsCannon()?"   ·   对建筑 +14":"   ·   射程 "+this.N(troop.reach));
+            if(pending>0 && p.Distance(troop.x,troop.y)<=p.reach){
+                int left=troop.life+troop.barrier-pending;
+                detail=left<=0?"友军弹道预计击杀":"弹着后预计剩 "+this.N(left)+(hint==2?"   ·   可提前出手":"");
+            }
+            info=troop.TroopName()+"   "+this.N(troop.life)+" / "+this.N(troop.cap)+"   ·   "+detail+"   ·   补刀 "+this.N(troop.Bounty())+" 金";
+        }
+        if(this.range && this.OnGround()){info="轻点 A 或按住 A 点左键攻击移动   ·   优先攻击青色目标";}
+        string heading="";
+        if(this.my>=625 && this.my<716 && this.mx>=350 && this.mx<714){
+            int k=(this.mx-350)/91;int reach=g.rules.Range(p.style,k);
+            heading=this.hot[k]+"   "+this.names[p.style*4+k]+"     ·     冷却 "+g.rules.Seconds(g.duration[k])+"     ·     "+(reach>0?"距离 "+this.N(reach):"自身")+"     ·     点击图标或按住 Shift + "+this.hot[k]+" 瞄准";
+            if(!p.Available(k)){heading=this.hot[k]+"   "+this.names[p.style*4+k]+"     ·     "+g.LockedHint(k);}
+            else if(!p.Knows(k)){heading=this.hot[k]+"   "+this.names[p.style*4+k]+"     ·     点击 + 或 Ctrl + "+this.hot[k]+" 只学习     ·     确认施放也会学习";}
+            info=g.rules.Tip(p,k);
+        }
+        if(this.Over(8,622,310,92)){
+            heading="被动   "+g.rules.traits[p.heroId]+(p.heroId<3?"   +"+this.N(g.rules.Bonus(p))+" 伤害":"")+"     ·     攻击 "+this.N(p.damage)+"     ·     射程 "+this.N(p.reach)+"     ·     "+(p.level==10?"满级":"升级 "+this.N(xp)+" / 1050");
+            info=g.rules.Trait(p);
+        }
+        if(heading!="" && p.life>0 && g.recall==0 && !this.aiming && this.skill<0){
+            this.Frame(224,531,794,74,0xFF997F49,0xFF0A1C2E);
+            this.Mid(heading,621,541,17,this.gold);this.Mid(info,621,574,16,this.white);return;
+        }
+        int pair=this.PickSlot();
+        if(pair>=0){Relic r=g.relics[pair];info=r.key+"  "+r.name+"   ·   "+(p.forged[pair]?r.description:"点击商店合成，需 "+this.N(g.ForgeCost(p,pair))+" 金");}
+        if(this.aiming){info="霆渊星仪   ·   左键指定位置，右键或 Esc 取消";}
+        if(g.recall>0){info="回城中  "+this.N((g.recall+49)/50)+" 秒   ·   移动或受伤会打断";}
+        if(this.skill>=0){
+            string action=this.hold?"松开 "+this.hot[this.skill]+" 施放":"左键施放";
+            if(!p.Knows(this.skill)){action+="并学习";}
+            if(!this.OnGround()){action="移到战场瞄准";}
+            else if(this.preview.blocked){action="地形阻挡，停在金圈   ·   "+action;}
+            info=this.names[p.style*4+this.skill]+"   ·   "+action+"   ·   右键或 Esc 取消";
+        }
+        if(p.life<=0){
+            this.Frame(397,535,486,68,0xFF647D8C,0xF5081929);
+            this.Text(p.fall.killer==""?"阵亡":"被 "+p.fall.killer+" 击败",416,542,17,this.white);
+            this.Mid(this.N((p.respawn+49)/50)+" 秒后复活",640,540,20,this.cyan);
+            this.Mid("P   商店",824,542,16,this.gold);
+            this.Mid("近 8 秒    损失生命 "+this.N(g.recap.lost)+"     ·     护盾吸收 "+this.N(g.recap.blocked)+"     ·     最后一击 "+this.N(g.recap.last),640,569,15,this.pale);
+            this.Box(414,593,452,4,0xFF253D4D);
+            int done=452-452*p.respawn/Math.Max(1,p.fall.wait);
+            if(done>0){this.Box(414,593,done,4,this.cyan);}
+            return;
+        }
+        if(info!=""){this.Box(340,565,600,38,0xEA081A2B);this.Mid(info,640,572,17,this.white);}
+    }
+    void Store(Battle g){
+        this.Box(0,0,1280,720,0x8A020B16);this.Frame(94,42,1092,636,0xFFDAB267,0xFC081A2B);
+        this.Text("潮 汐 商 店",120,58,27,this.gold);this.Image("item9",1015,60,36,36);this.Text(this.N(g.gold)+" 金",1063,64,21,this.gold);
+        string status="购物时战斗继续";
+        if(g.me.life<=0){status=this.N((g.me.respawn+49)/50)+" 秒后复活";}
+        else if(g.tick-g.me.returned<100){status="已复活";}
+        this.Mid("左键或按 1–8 购买     ·     "+status+"     ·     P / Esc 关闭",640,69,16,g.me.life<=0?this.cyan:this.pale);
+        int hover=this.PickItem();int recipe=this.PickRecipe();Fighter u=g.me;
+        for(int i=0;i<8;i++){
+            int n=i+1;int x=120+i%4*263;int y=115+i/4*129;
+            bool owned=i<6 && u.items[i];bool full=i>=6 && u.potions[i-6]>=3;
+            bool buy=g.gold>=g.ItemCost(n) && !owned && !full;
+            bool needed=recipe>=0 && (g.relics[recipe].left==n || g.relics[recipe].right==n);
+            int edge=hover==n?this.white:(needed?this.cyan:(owned?0xFF4ED6A0:(buy?0xFFC49D55:0xFF365269)));
+            this.Frame(x,y,251,117,edge,owned?0xFF103A3B:(hover==n || needed?0xFF1B4356:0xFF102B40));
+            this.Image("item"+this.N(n),x+12,y+11,62,62);
+            this.Text(this.N(n)+"   "+g.ItemName(n),x+86,y+11,18,this.white);
+            string action=owned?"已装备":(full?"已满":this.N(g.ItemCost(n))+" 金");
+            if(i>=6){action+="   ·   "+this.N(u.potions[i-6])+" / 3";}
+            this.Text(action,x+86,y+45,16,owned?0xFF77F3C1:(buy?this.gold:this.pale));
+            this.Mid(g.ItemDescription(n),x+125,y+84,14,this.pale);
+        }
+        this.Text("主动装备",121,373,20,this.gold);
+        this.Mid("已有零件自动抵扣，保留全部属性    ·    点击下方装备或按 X / C / V 合成",685,376,16,this.pale);
+        for(int j=0;j<3;j++){
+            int x=120+j*351;int y=414;Relic r=g.relics[j];int cost=g.ForgeCost(u,j);
+            bool ready=u.forged[j];bool buy=cost<=g.gold;int accent=j==0?0xFFFFAD60:(j==1?0xFF79F6D8:0xFFDDABFF);
+            bool lit=recipe==j || (hover>0 && (hover==r.left || hover==r.right));
+            this.Frame(x,y,338,163,lit?this.white:(ready || buy?accent:0xFF50657B),lit?0xFF1B3C53:0xFF102439);
+            this.Image("arc"+this.N(j),x+12,y+12,73,73);
+            this.Text(r.key+"   "+r.name,x+99,y+12,20,accent);
+            this.Text(this.N(r.cooldown/50)+" 秒冷却",x+241,y+19,14,this.pale);
+            for(int k=0;k<2;k++){
+                int id=k==0?r.left:r.right;int dx=x+100+k*49;
+                this.Frame(dx,y+51,30,30,u.items[id-1]?0xFF6CFFCE:0xFF526B7C,this.ink);
+                this.Image("item"+this.N(id),dx+2,y+53,26,26);
+                if(!u.items[id-1]){this.Box(dx+2,y+53,26,26,0x69061422);}
+            }
+            this.Mid("+",x+139,y+54,16,this.pale);this.Text("+  "+this.N(r.fee)+" 金工费",x+188,y+54,15,this.pale);
+            this.Mid(r.description,x+169,y+93,15,this.white);
+            this.Box(x+2,y+123,334,38,ready?0xFF124A48:(buy?0xFF735123:0xFF162F45));
+            this.Mid(ready?"已合成   ·   战场按 "+r.key+" 使用":("合成  "+this.N(cost)+" 金"+(buy?"":"    ·    还差 "+this.N(cost-g.gold)+" 金")),x+169,y+130,16,ready?0xFF77F3C1:(buy?this.white:this.pale));
+        }
+        string help="D  绯红药剂     T  疾风药剂     ·     战场使用，共享 8 秒冷却";
+        if(recipe>=0){Relic r=g.relics[recipe];help=g.ItemName(r.left)+"  +  "+g.ItemName(r.right)+"   →   "+r.name;}
+        if(g.CanImprint(u)){
+            this.Mid(g.notice>0?g.message:"满装铭刻    ·    120 金    ·    三选一，本局不可更换",640,589,17,this.gold);
+            for(int i=0;i<3;i++){
+                int x=120+i*351;this.Frame(x,622,338,39,this.PickImprint()==i?this.white:this.gold,0xFF17354C);
+                this.Mid(this.engraving[i],x+169,631,16,g.gold>=120?this.white:this.pale);
+            }
+            return;
+        }
+        if(u.imprint>=0){help="已铭刻   ·   "+this.engraving[u.imprint];}
+        else if(g.tempo>0 && recipe<0){help="三件主动装备全部合成后，可用 120 金铭刻锐锋、磐石或星火";}
+        this.Mid(g.notice>0?g.message:help,640,589,17,this.gold);
+        this.Mid(g.HeroName(u.heroId)+"      攻击 "+this.N(u.damage)+"      生命上限 "+this.N(u.cap)+"      射程 "+this.N(u.reach)+"      技能强度 "+this.N(u.spellPower),640,634,16,this.pale);
+    }
+    void Standings(Battle g){
+        int height=184+40*(g.blueSize+g.redSize);int top=360-height/2;
+        this.Box(0,0,1280,720,0x60041320);this.Frame(145,top,990,height,0xFFC7AB71,0xF9081826);
+        this.Mid("峡 谷 战 绩     "+this.Matchup(g),640,top+12,24,this.gold);this.Text(this.Time(g.tick/50),1020,top+17,17,this.pale);
+        if(g.crownSide>=0){this.Text(g.crownSide==0?"苍潮夺得潮冠":"赤礁夺得潮冠",184,top+17,17,g.crownSide==0?this.cyan:this.coral);}
+        int y=top+56;
+        for(int team=0;team<2;team++){
+            int color=team==0?this.cyan:this.coral;
+            this.Box(166,y,948,32,team==0?0xFF133949:0xFF462735);this.Box(166,y,4,32,color);
+            this.Text((team==0?"苍潮":"赤礁")+"    击败 "+this.N(team==0?g.blue:g.red)+"    塔 "+this.N(g.Towers(team))+"    河蟹 "+this.N(g.claims[team]),184,y+5,15,color);
+            this.Mid("击败 / 阵亡",469,y+5,15,this.white);this.Mid("补刀",552,y+5,15,this.white);
+            this.Mid("英雄伤害",626,y+5,15,this.white);this.Mid("有效治疗",722,y+5,15,this.white);this.Mid("装备",884,y+5,15,this.white);this.Mid("状态",1043,y+5,15,this.white);y+=34;
+            for(int j=0;j<g.TeamHeroes(team);j++){
+                Fighter u=g.Hero(team,j);this.Box(166,y,948,38,u==g.me?0xFF204454:0xFF102535);
+                this.Image("hero"+this.N(u.heroId),181,y+3,32,32);
+                this.Text(u.lane==0?"上路":(u.lane==1?"下路":"中路"),226,y+8,15,this.pale);
+                this.Text(g.HeroName(u.heroId),286,y+7,17,u==g.me?this.gold:this.white);this.Mid("Lv."+this.N(u.level),392,y+8,14,u==g.me?this.gold:this.pale);
+                this.Mid(this.N(u.takedowns)+"  /  "+this.N(u.losses),469,y+7,17,this.white);this.Mid(this.N(u.lastHits),552,y+7,17,this.white);
+                this.Mid(this.N(u.dealt),626,y+7,17,this.white);this.Mid(this.N(u.healing),722,y+7,17,0xFF9CEECB);
+                for(int k=0;k<3;k++){this.Pair(g,u,k,796+k*59,y+5,false);}
+                string intent=u==g.me?"你":(team==0?g.brain.action[u.plan]:"存活");
+                this.Mid(u.life>0?intent:this.N((u.respawn+49)/50)+" 秒复活",1043,y+8,15,u.life>0?color:this.pale);y+=40;
+            }y+=10;
+        }
+        this.Mid("友方状态显示当前行动    ·    治疗只计技能实际恢复的生命    ·    松开 Tab 关闭",640,y+3,15,this.pale);
+    }
+    public bool PickGallery(){return this.scene.gpu && this.Over(875,76,178,46);}
+    public int GalleryKey(){
+        if(this.Over(47,630,196,48)){return 78;}
+        for(int i=0;i<(this.gallery.hero.heroId>=7?8:7);i++){if(this.Over(47,110+i*64,196,60)){return 49+i;}}
+        for(int j=0;j<4;j++){if(this.Over(1034,202+j*65,196,52)){return j==0?32:(j==1?82:(j==2?70:84));}}
+        if(this.Over(1034,462,94,48)){return 86;}
+        if(this.Over(1136,462,94,48)){return 72;}
+        if(this.Over(1034,531,196,50)){return 13;}
+        if(this.Over(1034,591,196,46)){return 27;}
+        return 0;
+    }
+    void Portrait(Battle g){
+        Gallery room=this.gallery;Fighter u=room.hero;int chosen=u.heroId;
+        this.c.PushClipRect(CDraw.MapX(this.ox),CDraw.MapY(this.oy),CDraw.MapW(1280),CDraw.MapW(720));
+        this.Image("astrolabe",0,0,1280,720);
+        int ground=room.high?350+(int)(38*room.lens.zoom):350+(int)(53*room.lens.zoom);
+        int r=(int)(room.lens.zoom*56);this.Image("shadow",640-r,ground+room.pan-r/4,2*r,r/2);
+        Mat4 lens=this.scene.Lens(this.c,room.lens,this.ox,this.oy-10+room.pan,!room.high).Mul(Mat4.Translate(0,-59,0));
+        if(this.actors.Prime(this.c,u) && this.actors.Begin(this.c,lens,room.lens,!room.high)){
+            this.actors.Render(u,room.tick-1+this.blend,this.blend,0,0);this.actors.End();
+        }else{this.Mid("当前设备未能加载 3D 模型",640,335,21,this.white);}
+        this.Mid("英 雄 图 鉴",146,48,27,this.gold);
+        this.Mid("T I D E W A R D",146,85,13,this.pale);
+        int over=this.GalleryKey();
+        this.Frame(47,630,196,48,over==78?this.white:this.gold,0xFF0C263A);
+        this.Mid(chosen<7?"远征队    [ N ]":"潮卫队    [ N ]",145,642,17,this.gold);
+        for(int n=0;n<(chosen>=7?8:7);n++){
+            int i=chosen>=7?n+7:n;int y=110+n*64;bool active=chosen==i;
+            if(active || over==49+n){this.Box(47,y,196,64,active?0xBF165365:0x80143B52);this.Box(47,y,3,64,active?this.gold:this.cyan);}
+            this.Image("hero"+this.N(i),57,y+8,48,48);this.Ring(81,y+32,25,active?this.gold:0xFF39616C,2);
+            this.Text(g.HeroName(i),118,y+6,18,active?this.gold:this.white);this.Text(this.N(n+1)+"    "+this.roles[i],118,y+34,14,this.pale);
+        }
+        this.Mid(g.HeroName(chosen),1132,83,29,this.gold);this.Mid(this.roles[chosen],1132,130,17,this.pale);
+        for(int j=0;j<4;j++){
+            int y=202+j*65;int key=j==0?32:(j==1?82:(j==2?70:84));
+            this.Frame(1034,y,196,52,over==key?this.gold:0xFF305267,0xFF0C263A);
+            this.Text(j==0?"空格":(j==1?"R":(j==2?"F":"T")),1052,y+14,16,this.pale);
+            this.Mid(j==0?(room.action==0?"待机":(room.action==1?"跑动":"攻击")):(j==1?(room.rotating?"自动旋转":"手动旋转"):(j==2?(room.high?"对战视角":"近景视角"):(u.side==0?"苍潮":"赤礁"))),1158,y+11,19,j==3?(u.side==0?this.cyan:this.coral):this.white);
+        }
+        this.Frame(1034,462,94,48,over==86?this.gold:0xFF305267,0xFF0C263A);
+        this.Frame(1136,462,94,48,over==72?this.gold:0xFF305267,0xFF0C263A);
+        this.Mid(room.lens.zoom==6.2 && room.pan==235 && !room.high?"V  全身":"V  特写",1081,474,16,this.white);
+        this.Mid("H  受击",1183,474,16,this.white);
+        this.Frame(1034,531,196,50,this.gold,over==13?0xFFFFDA91:0xFFF6BB5C);this.Mid("选用英雄   Enter",1132,542,18,this.ink);
+        this.Mid("返回选角   Esc",1132,601,17,over==27?this.gold:this.pale);
+        this.Tag("横拖旋转    ·    竖拖移镜    ·    滚轮缩放    ·    右键复位    ·    方向键选人",640,662,17,this.white);
+        this.c.PopClipRect();
+    }
+    void Lobby(Battle g){
+        this.Image("lobby",0,0,1280,720);CDraw.FillVGrad(this.c,0,0,1280,720,0x08051020,0x78031122);
+        this.Image("title",407,12,466,112);this.Tag("T  I  D  E  W  A  R  D",640,118,16,this.gold);
+        this.Frame(227,76,178,46,this.PickTempo()?this.white:this.gold,0xFF0B2739);
+        this.Mid(this.paceNames[this.tempo]+"  [ K ]  ·  "+this.N(4+8*this.tempo)+" 分涨潮",316,88,16,this.gold);
+        if(this.scene.gpu){
+            this.Frame(875,76,178,46,this.PickGallery()?this.white:this.gold,0xFF0B2739);this.Mid("英雄图鉴   [ I ]",964,85,18,this.gold);
+        }
+        this.Box(226,153,828,505,0xEB081929);this.Box(226,153,828,2,this.gold);this.Box(226,656,828,2,this.gold);
+        this.Frame(1063,174,114,150,this.PickPage()?this.white:this.gold,0xEC102B40);
+        this.Mid(this.page==0?"远征队":"潮卫队",1120,212,19,this.gold);this.Mid(this.page==0?"8 位英雄":"7 位英雄",1120,245,15,this.pale);
+        this.Mid("换页  N",1120,282,16,this.white);
+        int width=this.page==0?106:98;
+        for(int n=0;n<(this.page==0?7:8);n++){
+            int i=this.page+n;int x=this.CardX(n);int cx=x+width/2;bool active=g.me.heroId==i;
+            this.Frame(x,174,width,150,active?this.gold:(this.PickHero()==i?this.white:0xFF38586E),active?0xFF16495B:0xFF102B40);
+            this.Image("hero"+this.N(i),cx-39,187,78,78);this.Ring(cx,226,40,active?this.gold:0xFF436679,2);
+            if(this.enemyPick==i){this.Box(x+width-27,177,24,25,0xFF842E3A);this.Mid("敌",x+width-15,178,15,this.white);}
+            this.Text(this.N(n+1),x+6,177,14,this.pale);this.Mid(g.HeroName(i),cx,268,18,active?this.gold:this.white);
+            this.Mid(this.roles[i],cx,295,15,this.pale);
+        }
+        this.Mid(g.HeroName(g.me.heroId)+"   /   "+g.rules.traits[g.me.heroId]+"    ·    "+g.rules.Trait(g.me),640,337,16,this.gold);
+        if(this.plays>0){
+            this.Box(1063,338,114,129,0xED0B2237);
+            this.Mid(g.HeroName(g.me.heroId),1120,349,16,this.gold);
+            this.Mid(this.N(this.plays)+" 局  "+this.N(this.victories)+" 胜",1120,375,14,this.white);
+            this.Mid("击败  "+this.N(this.frags),1120,403,15,this.cyan);
+            this.Mid("阵亡  "+this.N(this.falls),1120,429,15,this.pale);
+        }
+        for(int team=0;team<2;team++){
+            int y=377+team*48;int color=team==0?this.cyan:this.coral;
+            this.Text(team==0?"苍潮   我方人数":"赤礁   敌方人数",293,y+6,17,color);
+            for(int i=0;i<5;i++){
+                bool selected=g.TeamHeroes(team)==i+1;int x=463+i*81;
+                this.Box(x,y,73,38,selected?(team==0?0xFF175268:0xFF672F3D):(this.PickSize(team)==i+1?0xFF244257:0xFF112D41));
+                if(selected){this.Box(x,y+36,73,2,color);}this.Mid(this.N(i+1),x+36,y+5,19,selected?color:this.pale);
+            }
+            if(g.TeamHeroes(team)==1){this.Text("仅首发",907,y+8,15,this.pale);}
+            for(int j=1;j<g.TeamHeroes(team);j++){
+                int sx=882+(j-1)*39;int id=g.Hero(team,j).heroId;
+                this.Image("hero"+this.N(id),sx,y+2,34,34);this.Ring(sx+17,y+19,17,this.PickSeat(g)==team*5+j?this.gold:color,2);
+            }
+        }
+        this.Text("敌方 AI 难度",293,480,17,this.pale);
+        for(int i=0;i<3;i++){
+            int x=463+i*135;bool selected=i==this.level;
+            this.Box(x,473,127,38,selected?0xFF225363:(this.PickLevel()==i?0xFF254359:0xFF112D41));
+            if(selected){this.Box(x,509,127,2,this.gold);}this.Mid(this.levels[i],x+63,479,17,selected?this.gold:this.pale);
+        }
+        this.Text(this.Matchup(g),890,479,19,this.gold);this.Mid(this.intro[this.level],640,522,15,this.pale);
+        this.Text("胜 "+this.N(this.wins)+"   最快 "+(this.best==0?"--:--":this.Time(this.best)),258,560,16,this.pale);
+        this.Text("首发   "+(this.enemyPick<0?"镜像":g.HeroName(this.enemyPick)),258,587,16,this.coral);
+        this.Frame(835,551,184,58,this.practice?this.gold:(this.PickPractice()?this.white:0xFF415A70),this.practice?0xFF245054:0xFF10283D);
+        this.Mid(this.practice?"满装练习   [ L ]":"标准出装   [ L ]",927,556,17,this.practice?this.gold:this.white);
+        this.Mid(this.practice?"双方满装，不计战绩":"点击切换满装练习",927,583,14,this.pale);
+        int seat=this.PickSeat(g);
+        this.Mid(seat<0?"左键选自己   ·   右键指定敌方首发，再次右键取消   ·   点击人数旁的小头像更换 AI 英雄":g.HeroName(g.Hero(seat/5,seat%5).heroId)+"    ·    左键下一位    ·    右键上一位    ·    自动跳过同队已有英雄",640,624,15,seat<0?this.pale:this.gold);
+        this.Tag("右键移动或锁敌    ·    A + 左键攻击移动    ·    Q W E R  施法    ·    P 商店    ·    Tab 战绩",640,676,16,this.white);
+    }
+    void CoreSummary(Battle g){
+        int side=2-g.result;
+        int cap=g.units[side*4].cap;
+        int heroes=g.heroLoss[side];int tide=g.tideLoss[side];int troops=cap-heroes-tide;
+        Fighter last=g.finisher;
+        string who=last.role==0?"涨潮":(last.role==2?g.HeroName(last.heroId):last.TroopName());
+        int split=heroes*544/cap;int end=(heroes+troops)*544/cap;
+        this.Box(356,389,568,66,0xFF102D41);
+        this.Text("核心伤害",368,399,16,this.white);
+        this.Text("英雄 "+this.N(heroes),456,399,16,this.cyan);
+        this.Text("兵线 "+this.N(troops),558,399,16,this.gold);
+        this.Text("涨潮 "+this.N(tide),658,399,16,0xFFC196FF);
+        this.Text("最后一击  "+who,757,399,16,this.white);
+        if(split>0){this.Box(368,431,split,7,this.cyan);}
+        if(end>split){this.Box(368+split,431,end-split,7,this.gold);}
+        if(end<544){this.Box(368+end,431,544-end,7,0xFFC196FF);}
+    }
+    void Overlay(Battle g,int state){
+        this.Box(0,0,1280,720,0x77021022);
+        this.Frame(302,60,676,596,0xFFDAAC62,0xFF0B2032);
+        this.Box(312,70,656,576,0xFF14384B);this.Box(314,72,652,572,0xFF0A1D30);
+            this.Mid(state==2?"战 斗 暂 停":(g.result==1?"胜   利":"战   败"),640,state==2?133:92,49,g.result==2?this.coral:this.gold);
+            this.Mid("苍潮  "+this.N(g.blue)+"     /     "+this.Time(g.tick/50)+"     /     "+this.N(g.red)+"  赤礁",640,state==2?222:175,21,this.white);
+            this.Mid("击败  "+this.N(g.kills)+"       阵亡  "+this.N(g.deaths)+"       补刀  "+this.N(g.farm),640,state==2?277:216,21,this.cyan);
+            if(state==2){
+                this.Mid(g.me.heroId>=7?g.rules.Trait(g.me):this.specialties[g.me.style],640,307,16,this.gold);
+                this.Mid("Q  "+this.names[g.me.style*4]+"     W  "+this.names[g.me.style*4+1]+"     E  "+this.names[g.me.style*4+2]+"     R  "+this.names[g.me.style*4+3],640,348,18,this.white);
+                this.Mid("轻点 A 走砍    Ctrl + 右键 只移动    S 停火    P 商店    B 回城",640,391,17,this.pale);
+                this.Mid("滚轮缩放   方向键移镜头   空格跟随   F 放潮灯   M 静音",640,435,17,this.pale);
+                this.Mid("X  焰羽弩    C  珠母圣盾    V  霆渊星仪    ·    Z  集火    G  夺蟹",640,474,16,this.gold);
+            }else{
+                string outcome=g.result==1?"赤礁核心已摧毁":"苍潮核心已失守";
+                if(g.crownSide>=0){outcome+=g.crownSide==0?"  ·  苍潮夺得潮冠":"  ·  赤礁夺得潮冠";}
+                this.Mid(outcome,640,259,23,this.white);
+                this.Mid("英雄伤害  "+this.N(g.me.dealt)+"    有效治疗  "+this.N(g.me.healing)+"    护盾吸收  "+this.N(g.me.absorbed)+"    河蟹争夺  "+this.N(g.claims[0])+" / "+this.N(g.claims[1]),640,304,17,this.pale);
+                if(g.practice){this.Mid("满装练习  ·  不计入胜场和纪录",640,346,18,this.pale);}
+                if(this.record){this.Mid("刷新最快胜利纪录",640,346,20,this.gold);}
+                if(g.tape!=null){this.Mid("按 R 回放本局   ·   支持倍速和暂停",640,473,18,this.cyan);}
+                if(g.finisher!=null){this.CoreSummary(g);}
+            }
+        this.Mid(this.Matchup(g)+"    "+this.levels[this.level]+" AI      ·      H   返回选角",640,599,16,this.pale);
+    }
+    bool terrainReady;
+    int warmFrames;
+    void WarmOne(Canvas canvas,Battle g){
+        this.warmFrames++;
+        if(this.warmFrames==10){this.actors.WarmFinish(canvas);return;}
+        if(this.warmFrames==14){CDraw.BlitSource(canvas,"assets/enamel.webp");return;}
+        if(this.warmFrames==18){CDraw.BlitSource(canvas,"assets/mini.webp");return;}
+        if(!this.terrainReady && (this.warmFrames%2==0 || this.actors.Loaded())){
+            this.terrainReady=this.scene.Warm(canvas,g.valley);
+        }else{this.actors.Warm(canvas);}
+    }
+    public void Warm(Canvas canvas,Battle g){
+        if(!this.scene.gpu || (this.terrainReady && this.actors.Loaded())){return;}
+        // Keep the lobby responsive while making twice as much progress per
+        // callback. Each individual step remains the same upload operation.
+        for(int i=0;i<2;i++){
+            if(this.terrainReady && this.actors.Loaded()){return;}
+            this.WarmOne(canvas,g);
+        }
+    }
+    public void Paint(Canvas canvas,Battle g,int state){
+        this.c=canvas; CDraw.Origin(0,0);CDraw.Clear(canvas,CDraw.stageW,CDraw.stageH,this.ink);
+        this.ox=(CDraw.stageW-1280)/2;this.oy=(CDraw.stageH-720)/2;CDraw.Origin(this.ox,this.oy);
+        this.sunlit=false;
+        if(state==4){this.Portrait(g);}else if(state==0){this.Lobby(g);}
+        else {
+            this.Map(g);if(!this.lineup){this.Hud(g);}
+            if(state==5){
+                this.Box(8,8,308,29,0xFF091A2B);
+                this.Text((this.frozen?"暂停":"回放")+"   "+this.N(this.playSpeed)+"×    "+this.Time(g.tick/50)+" / "+this.Time(this.playLength/50)+"   ·   Tab 战绩",17,12,16,this.cyan);
+                this.Box(8,35,308*g.tick/this.playLength,3,this.gold);
+                this.Tag("空格 暂停    ← → 倍速    Home 重播    Esc 返回",640,66,15,this.white);
+                if(this.board){this.Standings(g);}
+            }else if(state!=1){this.Overlay(g,state);}else if(this.shop){this.Store(g);}else if(this.board){this.Standings(g);}
+        }
+        CDraw.Origin(0,0);
+    }
+}
+

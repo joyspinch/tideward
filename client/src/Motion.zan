@@ -1,0 +1,215 @@
+using System;
+
+// Coalesce simultaneous damage into one bin per simulation step. Only the
+// player needs a recap. No attacker references survive the exchange.
+public class DeathRecap {
+    int[] stamp=new int[400];
+    int[] health=new int[400];
+    int[] barrier=new int[400];
+    public int lost;
+    public int blocked;
+    public int last;
+    public void Track(Fighter player,int now,int amount,int shield){
+        int at=now%400;
+        if(this.stamp[at]!=now){
+            this.stamp[at]=now;this.health[at]=0;this.barrier[at]=0;
+        }
+        this.health[at]+=Math.Min(player.life,amount);this.barrier[at]+=shield;
+        if(amount<player.life){return;}
+        this.last=player.life;this.lost=0;this.blocked=0;
+        int first=Math.Max(player.returned,now-399);
+        for(int i=0;i<400;i++){
+            if(this.stamp[i]>=first){this.lost+=this.health[i];this.blocked+=this.barrier[i];}
+        }
+    }
+}
+
+// The simulation can remove a troop or reset the pose ring on the killing tick.
+// Keep only the final motion sample and an immutable impact axis for rendering.
+public class FallPose {
+    double distance;
+    public EchoPose pose=new EchoPose();
+    public bool seen;
+    public double turn;
+    public double direction;
+    public double dx;
+    public double dz;
+    public double side;
+    public int impact;
+    public int fade;
+    public int end;
+    public int wait;
+    public string killer="";
+    public void Start(Fighter u,Fighter source,int now,bool visible){
+        this.seen=visible;this.pose.Store(u,now);
+        bool hero=u.role==2;bool crab=u.role==5;
+        this.distance=hero?43.0:(crab?0.0:21.0);
+        this.impact=hero?26:(crab?17:14);
+        this.fade=hero?112:(crab?70:34);
+        this.end=hero?185:(crab?125:68);
+        if(u.IsCannon()){this.distance=9;this.impact=21;this.fade=55;this.end=96;}
+        if(u.IsGuard()){this.distance=16;this.impact=19;this.fade=48;this.end=82;}
+        double x=u.x-source.x;double z=u.y-source.y;
+        double sn=Math.Sin(u.heading);double cs=Math.Cos(u.heading);
+        double lateral=cs*x-sn*z;double along=sn*x+cs*z;
+        // A strike from behind sends the character forward. Limit the turn
+        // to the nearest half-plane so no one spins around at contact.
+        this.direction=along>0?1.0:-1.0;
+        this.turn=Math.Atan2(lateral*this.direction,Math.Abs(along)+0.01)*0.82;
+        this.side=Math.Abs(lateral)>1?(lateral<0?-1.0:1.0):(u.facing%2==0?-1.0:1.0);
+        this.dx=Math.Sin(u.heading+this.turn)*this.direction;
+        this.dz=Math.Cos(u.heading+this.turn)*this.direction;
+    }
+    public static double Ease(double t){
+        t=Math.Min(1.0,Math.Max(0.0,t));return t*t*(3-2*t);
+    }
+    public double Opacity(double age){return 1-FallPose.Ease((age-this.fade)/(this.end-this.fade));}
+    public double Slide(double age){
+        double t=age/this.impact;
+        return this.distance*(0.85*FallPose.Ease(t)+0.15*FallPose.Ease(t*0.8));
+    }
+    public bool Show(Battle g,Fighter u){
+        return this.seen && u.life==0 && g.tick-this.pose.tick<=this.end && g.Visible(u);
+    }
+}
+
+// Short world-space pose history. Samples are taken by simulation ticks, never by redraws.
+// Optional render samples, never read by battle logic. Reuse the pose ring.
+public class WeaponPoint {
+    public bool ready;
+    public double x;
+    public double z;
+    public double h;
+    public double baseX;
+    public double baseZ;
+    public double baseH;
+}
+public class EchoPose {
+    public WeaponPoint left=new WeaponPoint();
+    public WeaponPoint right=new WeaponPoint();
+    public double x;
+    public double y;
+    public double angle;
+    public double stride;
+    public double gait;
+    public double forward=1;
+    public double lateral;
+    public double brake;
+    public int dash;
+    public int action;
+    public int pullTicks;
+    public int shotCD;
+    public int tick;
+    public bool fast;
+    public void Store(Fighter u,int now){
+        this.left.ready=false;this.right.ready=false;
+        this.x=u.x;this.y=u.y;this.angle=u.heading;this.stride=u.stride;this.gait=u.gait;
+        this.dash=u.dash;this.tick=now;this.fast=u.haste>0;this.action=u.cast>u.swing?u.cast:u.swing;
+        this.shotCD=u.shotCD;this.pullTicks=u.cast>0?(u.cast>12 || u.shotCD>=147?17:5):u.drawTicks;
+    }
+}
+
+// One reusable sample per renderer. 7 is release, 4 is the contact test.
+// Only the presentation pauses on contact, including hits absorbed by a shield.
+public class CutPose {
+    public double load;
+    public double drive;
+    public double follow;
+    public double aim;
+    public double lead;
+    public void Sample(double action,int draw,bool connected){
+        double t=7-action;
+        double past=Math.Max(0.0,t-3);
+        if(connected){past=Math.Max(0.0,past-1.0)*4/3;}
+        this.load=FallPose.Ease((t+draw+0.5)/(draw+0.5))*(1-FallPose.Ease(t/2.7));
+        this.drive=FallPose.Ease(t/3)*(1-FallPose.Ease(past/4));
+        this.aim=FallPose.Ease(t/3)*(1-FallPose.Ease(past/2.1));
+        this.follow=Math.Sin(3.14159265*past/4);
+        this.lead=FallPose.Ease((t+1)/3.4)*(1-FallPose.Ease(past/4));
+    }
+}
+
+// Release is action 7 for both short basic attacks and the longer Q windup.
+// The bow hand stays extended after the string leaves the draw hand.
+public class ShotPose {
+    public double ready;
+    public double tension;
+    public double recoil;
+    public double release;
+    public double spring;
+    public void Sample(double action,int draw){
+        double t=7-action;
+        this.ready=FallPose.Ease(1+t/(draw+1.0))*(1-FallPose.Ease((t-2.0)/5));
+        this.tension=FallPose.Ease(1+t/(draw+0.5))*(1-FallPose.Ease(t/1.16));
+        this.recoil=FallPose.Ease(t/1.43)*(1-FallPose.Ease((t-1.43)/5.57));
+        this.release=FallPose.Ease(t/1.75)*(1-FallPose.Ease((t-2)/5));
+        this.spring=t>1?Math.Sin((t-1)*3.72)*Math.Exp(-(t-1)*0.97)*this.ready:0;
+    }
+}
+
+public class Motion {
+    public EchoPose[] history=new EchoPose[16];
+    public int count;
+    int next;
+    public int planted=-100;
+    public int lastDash=-100;
+    public int lastRun=-100;
+    public int stagger=-100;
+    public int lostAt=-100;
+    public int before;
+    public double kickX;
+    public double kickY;
+    public double pitch;
+    public double roll;
+    public int cutAt=-100;
+    public int lane;
+    public Motion(){for(int i=0;i<16;i++){this.history[i]=new EchoPose();}}
+    public EchoPose Back(int age){return this.history[(this.next+15-age)%16];}
+    public void Clear(){this.planted=-100;this.count=0;this.lastDash=-100;this.lastRun=-100;}
+    public void Record(Fighter u,int now,bool visible){
+        if(!visible || u.life<=0){this.Clear();return;}
+        EchoPose pose=this.history[this.next];
+        pose.forward=1;pose.lateral=0;pose.brake=0;
+        if(this.count>0){
+            EchoPose p=this.Back(0);double d=u.Distance(p.x,p.y);
+            if(d>56 || p.tick+1!=now){this.Clear();}
+            else if(p.dash>0 || u.dash>0){
+                if(d>0.5){this.lastDash=now;}
+                if(u.dash==0){pose.brake=1;}
+            }else if(d>0.01 && u.stride>p.stride){
+                // Aiming and travel can point in opposite directions during recovery.
+                double dx=(u.x-p.x)/d;double dz=(u.y-p.y)/d;
+                double sn=Math.Sin(u.heading);double cs=Math.Cos(u.heading);
+                double blend=p.gait<0.1?1.0:0.65;
+                pose.forward=p.forward*(1-blend)+(sn*dx+cs*dz)*blend;
+                pose.lateral=p.lateral*(1-blend)+(cs*dx-sn*dz)*blend;
+                double strideLength=(u.style==1 || u.style==4)?39.14:38.0;
+                if((int)(u.stride/strideLength)!=(int)(p.stride/strideLength)){this.planted=now;}
+                if(u.haste>0 || p.fast){this.lastRun=now;}
+            }else{
+                pose.forward=p.forward;pose.lateral=p.lateral;
+                pose.brake=Math.Max(p.brake*0.64,(p.gait-u.gait)*1.7);
+            }
+        }
+        this.history[this.next].Store(u,now);this.next=(this.next+1)%16;if(this.count<16){this.count++;}
+    }
+    public void Hurt(Fighter u,Fighter attacker,int now,int amount,bool heavy){
+        if(now-this.lostAt>8 || u.life>this.before){this.before=u.life;}
+        this.lostAt=now;
+        double d=Math.Max(1.0,u.Distance(attacker.x,attacker.y));
+        double size=(heavy?8.0:3.0)*Math.Min(1.0,amount/26.0)/d;
+        this.kickX=(u.x-attacker.x)*size;this.kickY=(u.y-attacker.y)*size;this.stagger=now;
+        // Snapshot the direction at contact. A subsequent turn must not reverse the reaction.
+        double sn=Math.Sin(u.heading);double cs=Math.Cos(u.heading);
+        this.pitch=(sn*this.kickX+cs*this.kickY)*0.033;
+        this.roll=(sn*this.kickY-cs*this.kickX)*0.029;
+    }
+    public double Kick(double now){
+        double t=now-this.stagger;if(t<0 || t>=10){return 0;}
+        return Math.Sin(t*0.65)*Math.Exp(-0.27*t)*1.65;
+    }
+    public int Chip(Fighter u,int now){
+        int age=now-this.lostAt;if(age>=19 || this.before<=u.life || u.life<=0){return 0;}
+        return (this.before-u.life)*(age<7?12:19-age)/12;
+    }
+}

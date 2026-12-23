@@ -1,0 +1,99 @@
+using System;
+// Camera uses logical viewport coordinates after DPI conversion.
+public class Camera {
+    public double x;
+    public double y;
+    public double zoom=0.90;
+    public bool locked=true;
+    public bool perspective;
+    double lastX;
+    double lastY;
+    double nextX;
+    double nextY;
+    public double Depth(double wy){return this.perspective?1.0-(wy-this.y)*this.zoom*0.66143783/1950.0:1.0;}
+    // Project a world point with elevation using the same view as the actor pass.
+    public int AtX(double wx,double wz,double h){
+        double d=this.Depth(wz)-(this.perspective?h*0.75*this.zoom/1950.0:0.0);
+        return d<0.1?-6000:(int)(640.5+(wx-this.x)*this.zoom/d);
+    }
+    public int AtY(double wz,double h){
+        double d=this.Depth(wz)-(this.perspective?h*0.75*this.zoom/1950.0:0.0);
+        return d<0.1?6000:(int)(360.5+((wz-this.y)*0.75-h*0.66143783)*this.zoom/d);
+    }
+    public int XZ(double wx,double wy){double d=this.Depth(wy);if(d<0.1){return -6000;}return (int)(640.5+(wx-this.x)*this.zoom/d);}
+    public int Y(double wy){double d=this.Depth(wy);if(d<0.1){return 6000;}return (int)(360.5+(wy-this.y)*this.zoom*0.75/d);}
+    public double GroundX(int px,int py){return (px-640)*this.Depth(this.WorldY(py))/this.zoom+this.x;}
+    public double WorldX(int px){return this.GroundX(px,360);}
+    public double WorldY(int py){return (py-360)/(this.zoom*(0.75+(this.perspective?(py-360)*0.66143783/1950.0:0.0)))+this.y;}
+    public int X(double wx){return this.XZ(wx,this.y);}
+    public int Scale(int n){return (int)(n*this.zoom+0.5);}
+    // Project a capsule along the model's vertical axis. Off-centre models
+    // lean away from the screen centre, especially at the near zoom limit.
+    public Fighter Pick(Battle g,int px,int py,double alpha,bool heroes){
+        Fighter best=null;double score=2.0;double front=-1;
+        for(int i=0;i<g.units.Count;i++){
+            Fighter u=g.units[i];int k=u.role;
+            if(u.side==0 || u.life<=0 || (heroes && k!=2)){continue;}
+            double t=u.Blend(alpha);double wx=u.DrawX(t);double wy=u.DrawY(t);
+            double depth=this.Depth(wy);if(depth<0.15){continue;}
+            double radius=(k==0?59:(k==1?40:(k==2?25:(k==5?(u.crowned?79:55):u.BodyRadius()+1))))*this.zoom/depth;
+            double x=this.XZ(wx,wy);double y=this.Y(wy);
+            if(y<py-radius || y>py+620){continue;}
+            double h=k<2?179:(k==2?98:(k==5?(u.crowned?127:74):(u.IsGuard()?65:(u.IsCannon()?32:43))));
+            double dx=this.AtX(wx,wy,h)-x;double dy=this.AtY(wy,h)-y;
+            if(!this.perspective){
+                dy=k==5?-40.0:-this.Scale(k==0?135:(k==1?112:(k==2?62:30)));
+            }
+            double along=Math.Max(0.0,Math.Min(1.0,((px-x)*dx+(py-y)*dy)/(dx*dx+dy*dy+0.01)));
+            double ex=(px-x-dx*along)/radius;double ey=(py-y-dy*along)/(radius*0.78);
+            double d=ex*ex+ey*ey;
+            if(d>1.0){continue;}
+            d+=0.75*(along-0.56)*(along-0.56);
+            if((d<score || (d==score && wy>front)) && g.Visible(u)){best=u;score=d;front=wy;}
+        }
+        return best;
+    }
+    public void Center(double cx,double cy){
+        double w=(this.perspective?770.0:640.0)/this.zoom;double h=(this.perspective?601.0:480.0)/this.zoom;
+        this.x=cx<w?w:(cx>4800-w?4800-w:cx);
+        this.y=cy<h?h:(cy>4800-h?4800-h:cy);
+        this.lastX=this.x;this.nextX=this.x;this.lastY=this.y;this.nextY=this.y;
+    }
+    public void Sample(double alpha){
+        this.x=this.lastX+(this.nextX-this.lastX)*alpha;
+        this.y=this.lastY+(this.nextY-this.lastY)*alpha;
+    }
+    public void Track(Fighter hero,bool snap){
+        if(!this.locked){return;}
+        double tx=hero.x;double ty=hero.y-34;
+        double cx=this.nextX;double cy=this.nextY;
+        if(snap || hero.Distance(cx,cy)>530){this.Center(tx,ty);}
+        else {
+            this.Center(cx+(tx-cx)*0.23,cy+(ty-cy)*0.23);
+            this.lastX=cx;this.lastY=cy;
+        }
+    }
+    public void Wheel(int delta){
+        this.zoom+=delta>0?0.09:-0.09;
+        if(this.zoom<0.72){this.zoom=0.72;}if(this.zoom>1.98){this.zoom=1.98;}
+        this.Center(this.x,this.y);
+    }
+    public bool Mini(int px,int py){return px>=1072 && px<1272 && py>=512 && py<712;}
+    public double MiniX(int px){return (px-1072)*24.0;}
+    public double MiniY(int py){return (py-512)*24.0;}
+    public void Look(int px,int py){this.locked=false;this.Center(this.MiniX(px),this.MiniY(py));}
+}
+
+// Only react to repeated severe stalls during play. Loading the first frame,
+// a paused window and an explicit F8 selection do not count as evidence.
+public class ShadowBudget {
+    public bool manual;
+    int window;
+    public bool Reduce(bool watching,int tick,int dt){
+        if(this.manual || !watching || tick<50){this.window=0;return false;}
+        this.window-=Math.Min(this.window,dt);
+        if(dt<350){return false;}
+        if(this.window>0){this.window=0;return true;}
+        this.window=6000;return false;
+    }
+}

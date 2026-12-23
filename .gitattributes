@@ -1,0 +1,14 @@
+* text=auto
+*.cmd text eol=crlf
+*.zan text eol=lf
+*.pipe text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf
+*.csv text eol=lf
+*.md text eol=lf
+*.png binary
+*.jpg binary
+*.ogg binary
+*.mp4 binary
+*.wav binary
+*.zip binary

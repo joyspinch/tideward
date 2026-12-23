@@ -1,0 +1,84 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Kit;
+using Zan.Game.Render3D;
+
+// One transparent pass below units. The projected outlines in ReefView also
+// work on the software renderer and remain visible if an upload fails.
+public class SpellView {
+    int[] ids=new int[SpellForms.Count];
+    float[] none=new float[0];
+    float[] flat=new float[]{1f,1f,1f};
+    int rune;
+    string emblem;
+    bool prepared;
+    bool active;
+    Mat4 vp;
+    Canvas c;
+    public void Begin(Canvas canvas,Mat4 view){
+        if(this.active){return;}
+        this.c=canvas;this.vp=view;
+        if(!this.prepared){
+            SpellForms forms=new SpellForms();
+            for(int i=0;i<SpellForms.Count;i++){this.ids[i]=canvas.MeshUpload(forms.Build(i));}
+            Mesh3D plate=new Mesh3D();
+            plate.Vertex(-41,0,-41,0,1,0,0,0);plate.Vertex(-41,0,41,0,1,0,0,1);
+            plate.Vertex(41,0,41,0,1,0,1,1);plate.Vertex(41,0,-41,0,1,0,1,0);
+            plate.Quad(0,1,2,3);this.rune=canvas.MeshUpload(plate);
+            this.emblem=CDraw.BlitSource(canvas,"assets/fx2.webp");
+            this.prepared=true;
+        }
+        canvas.BeginFrame3D();canvas.SetCull3D(0);canvas.SetLights3D(this.none,this.none,this.flat);
+        canvas.SetMaterial3D(0,1,0,0,0);canvas.SetBlend3D(true,false);this.active=true;
+    }
+    public bool Marker(Fighter player,double blend,bool danger){
+        if(this.rune<=0){return false;}
+        double t=player.Blend(blend);
+        Mat4 m=Mat4.Translate((float)player.DrawX(t),0,(float)player.DrawY(t));
+        return this.c.DrawMesh3D(this.rune,Mat4.Mul(this.vp,m),danger?0xBCFFFFFF:-1,this.emblem)>0;
+    }
+    public void End(){
+        if(!this.active){return;}
+        this.c.SetBlend3D(false,true);this.c.EndFrame3D();this.active=false;
+    }
+    void Draw(int kind,double x,double z,double yaw,double width,double height,double length,int tint){
+        if(this.ids[kind]<=0){return;}
+        Mat4 m=Mat4.Translate((float)x,0,(float)z).Mul(Mat4.RotateAxis(0,1,0,(float)yaw)).Mul(Mat4.Scale((float)width,(float)height,(float)length));
+        this.c.DrawMesh3D(this.ids[kind],Mat4.Mul(this.vp,m),tint,"");
+    }
+    public void Lane(double x,double y,double tx,double ty,int tint){
+        double dx=tx-x;double dy=ty-y;double angle=Math.Atan2(dx,dy);double r=SkillPlan.HitWidth;
+        this.Draw(SpellForms.Path,x,y,angle,r,1,Math.Sqrt(dx*dx+dy*dy),tint);
+        this.Draw(SpellForms.Cap,x,y,angle+3.14159265,r,1,r,tint);
+        this.Draw(SpellForms.Cap,tx,ty,angle,r,1,r,tint);
+    }
+    public void Zone(Ripple e,int fill,int detail,double fraction){
+        double r=e.radius;
+        this.Draw(SpellForms.Field,e.x,e.y,0,r,1,r,fill);
+        if(detail==0){return;}
+        if(e.element==1){this.Draw(SpellForms.Sight,e.x,e.y,0.46*fraction,r,1,r,detail);}
+        else if(e.element==3 || e.element==2){
+            this.Draw(e.element==3?SpellForms.Blossom:SpellForms.Thorn,e.x,e.y,-fraction*0.51,r,8,r,detail);
+        }else if(e.vortex || e.source.style==2 || e.source.style==4){
+            this.Draw(SpellForms.Spiral,e.x,e.y,fraction*3.1,r,1,r,detail);
+        }
+    }
+    public void Burst(Ripple e,double t,int tint,int crest){
+        int kind=SpellForms.Surf;
+        if(e.element==1){kind=SpellForms.Flame;}
+        else if(e.element==2){kind=SpellForms.Thorn;}
+        else if(e.element==3){kind=SpellForms.Blossom;}
+        else if(e.signature==4){kind=SpellForms.Scythe;}
+        double spin=e.pulse*1.45+t*(kind==SpellForms.Scythe?4.7:0.71);
+        double r=e.power*(0.34+0.69*Math.Sqrt(t));
+        double h=e.power*(0.12+Math.Sin(Math.Sqrt(t)*3.14159265))*(kind==SpellForms.Flame?1.14:0.77);
+        if(e.vortex){r=e.power*(1.0-t*0.72);spin=-4*t;}
+        this.Draw(SpellForms.Field,e.x,e.y,0,r,1,r,tint);
+        this.Draw(kind,e.x,e.y,spin,r,h,r,tint);
+        if(kind==SpellForms.Surf){
+            this.Draw(SpellForms.Foam,e.x,e.y,spin,r,h,r,crest);
+            this.Draw(SpellForms.Spiral,e.x,e.y,spin*2,r,1,r,crest);
+        }else{this.Draw(kind,e.x,e.y,spin+0.14,r*0.79,h*0.78,r*0.79,crest);}
+    }
+}

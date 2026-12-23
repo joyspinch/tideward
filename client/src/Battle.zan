@@ -1,0 +1,2062 @@
+using System;
+using System.Collections.Generic;
+
+// Coordinates are ground contact points. Time is measured in 20 ms ticks.
+public class Fighter {
+    public int side;
+    public int lane;
+    public int role; // 0 core, 1 tower, 2 hero, 3 guard, 4 slinger, 5 tidal crab
+    public int style;
+    public int heroId;
+    public void SelectHero(int id){
+        this.heroId=id;this.style=id==14?3:id%7;
+    }
+    public double x;
+    public double y;
+    public int life;
+    public int cap;
+    public int reload;
+    public int flash;
+    public int respawn;
+    public FallPose fall;
+    public int returned=-100;
+    // Visual cues are sampled from committed attacks, never from AI intent.
+    public int struckAt=-100;
+    public int beforeHit;
+    public int firedAt=-100;
+    // The current lock is independent of any bolts already in flight.
+    public Fighter lockOn;
+    public int heat;
+    public void TrackTarget(Fighter target){
+        if(this.lockOn!=target){this.lockOn=target;this.heat=0;}
+    }
+    public int TowerPower(Fighter target){
+        return this.damage+(target!=null && target.role==2 && target==this.lockOn?14*this.heat:0);
+    }
+    // Weapon type survives reach upgrades. A trident is still a contact weapon.
+    public bool Melee(){return this.role==3 || (this.role==2 && (this.style==1 || this.style==3 || this.style==4));}
+    public int form;
+    int nextForm;
+    public void ReleaseCut(int now){this.lastCut=now;this.nextForm=1-this.form;}
+    public void PrepareCut(Fighter target,int now){
+        this.form=now-this.lastCut>65?0:this.nextForm;
+        this.AimEdge(target);
+    }
+    public int lastCut=-100;
+    public int landed=-100;
+    public double edgeX;
+    public double edgeY;
+    public double edgeH;
+    public void AimEdge(Fighter target){
+        this.edgeX=target.x;this.edgeY=target.y;
+        this.edgeH=target.ContactHeight();
+    }
+    public int ContactHeight(){return this.role<2?92:(this.role==2?53:(this.IsGuard()?38:(this.IsCannon()?39:25)));}
+    public int DrawTime(int interval){
+        if(this.role<2){return 2;}
+        if(this.role!=2){return this.IsCannon()?13:6;}
+        return Math.Max(3,Math.Min(this.Melee()?4:6,(interval+4)/5));
+    }
+    public int FlightTime(Fighter target){
+        return this.Melee()?3:((int)(this.Distance(target.x,target.y)/(this.IsCannon()?11:17))+1);
+    }
+    public bool IsCannon(){return this.role==4 && this.style==3;}
+    public bool IsGuard(){return this.role==3 && this.style==4;}
+    public int Bounty(){return this.IsCannon()?32:(this.IsGuard()?26:19);}
+    public int BodyRadius(){return this.role==2?29:(this.IsCannon()?24:(this.IsGuard()?21:15));}
+    public string TroopName(){return this.IsCannon()?"潮汐炮车":(this.IsGuard()?"重甲卫士":(this.role==3?"近战兵":"远程兵"));}
+    public WeaponPoint staff;
+    public int brokenAt=-100;
+    public double strikeAngle;
+    public double CrystalHeight(double tick){
+        double age=Math.Max(0.0,tick-this.firedAt);
+        return (this.role==0?139:177)+Math.Sin(tick*0.053)*5-9*Math.Sin(Math.Min(1.0,age/11)*3.141593);
+    }
+    public double DebrisTime(double age,int i){
+        return Math.Min(1.0,Math.Max(0.0,(age-(i<7?0:9+i%5))/(i<7?38+i%4*4:23+i%4*3)));
+    }
+    public double DebrisRadius(double t,int i){return (i<7?0:21)+t*(36+i*19%69);}
+    public double DebrisAngle(double t,int i){return i*2.39996+this.lane+0.2*t;}
+    public int slow;
+    public int ward;
+    public int spell;
+    public int damage;
+    public int spellPower;
+    public int reach;
+    public int period;
+    public double speed;
+    public bool retreat;
+    public int facing;
+    public double heading;
+    public double wanted;
+    public double gait;
+    // Presentation samples the two most recent poses without changing targeting or pathfinding.
+    double priorX;
+    double priorY;
+    public double priorHeading;
+    public double priorStride;
+    public double priorGait;
+    public int priorDash;
+    public int priorAction;
+    public void SavePose(){
+        this.priorX=this.x;this.priorY=this.y;this.priorHeading=this.heading;
+        this.priorStride=this.stride;this.priorGait=this.gait;this.priorDash=this.dash;
+        this.priorAction=this.swing>this.cast?this.swing:this.cast;
+    }
+    public double Blend(double alpha){
+        double dx=this.x-this.priorX;double dy=this.y-this.priorY;
+        return dx*dx+dy*dy>4096?1.0:alpha;
+    }
+    public double DrawX(double t){return this.priorX+(this.x-this.priorX)*t;}
+    public double DrawY(double t){return this.priorY+(this.y-this.priorY)*t;}
+    public void Animate(){
+        double d=this.wanted-this.heading;
+        while(d>3.141593){d-=6.2831853;}while(d< -3.141593){d+=6.2831853;}
+        if(d>0.47){d=0.47;}if(d< -0.47){d=-0.47;}
+        this.heading+=d;
+        bool advancing=this.stride>this.priorStride;
+        this.gait+=((advancing?1.0:0.0)-this.gait)*(advancing?0.46:0.39);
+    }
+    public int walk;
+    public double stride;
+    public int swing;
+    public int drawTicks=6;
+    public int cast;
+    public int escape;
+    public int shieldCD;
+    public int ultimateCD;
+    public int rapid;
+    public int purse;
+    public int haste;
+    public int potionCD;
+    public int[] potions;
+    public Motion motion;
+    public int flank;
+    public bool[] items=new bool[6];
+    public int itemCount;
+    public bool[] forged;
+    public int[] relicCD;
+    public int empowered;
+    public int imprint=-1;
+    public int barrier;
+    public int barrierTime;
+    public int absorbed;
+    public int level=1;
+    // -1 selects the bot's opening route. Player choices use bits Q/W/E.
+    public int learned=-1;
+    public bool Knows(int slot){
+        if(slot<0 || slot>3){return false;}
+        if(this.learned==15){return true;}
+        if(slot==3){return this.level>=6;}
+        if(this.level>=3){return true;}
+        if(this.learned<0){
+            int second=(this.style==1 || this.style==2 || this.style==6)?1:2;
+            return slot==0 || (this.level>=2 && slot==second);
+        }
+        return (this.learned & (1<<slot))!=0;
+    }
+    public int Points(){
+        if(this.learned<0 || this.learned==15 || this.level>=3){return 0;}
+        return this.level-(this.learned&1)-((this.learned>>1)&1)-((this.learned>>2)&1);
+    }
+    public bool Available(int slot){return this.Knows(slot) || (slot>=0 && slot<3 && this.Points()>0);}
+    public bool Ready(int slot){
+        return this.Knows(slot) && (slot==0?this.spell:(slot==1?this.shieldCD:(slot==2?this.escape:this.ultimateCD)))==0;
+    }
+    public int healing;
+    public int bracing;
+    public int window;
+    public int stacks;
+    public Fighter streakTarget;
+    public Fighter tideSource;
+    public int tideTime;
+    public Fighter intent;
+    public Fighter siegeTarget;
+    public Fighter pushFort;
+    public Fighter rescue;
+    public int rethink;
+    public int friends;
+    public int threats;
+    public int plan;
+    public int takedowns;
+    public int losses;
+    public int lastHits;
+    public int dealt;
+    public int hunt=-1;
+    public bool crowned;
+    public string CampName(){return this.crowned?"潮冠巨钳":(this.style==0?"焰壳":"碧壳");}
+    public int anger;
+    public Fighter aggressor;
+    public int shotCD;
+    public int marked;
+    public int exposed;
+    public int dash;
+    public double landingX;
+    public double landingY;
+    public double vx;
+    public double vy;
+    public bool joining;
+    public Fighter post;
+    public Fighter intruder;
+    public bool rotating;
+    public int marker=1;
+    public int[] path=new int[512];
+    public int goal=-1;
+    public int left;
+    public int repath;
+    public void Turn(double dx,double dy){
+        if(dx*dx+dy*dy<0.001){return;}
+        this.wanted=Math.Atan2(dx,dy);
+        if(dx*dx<dy*dy*0.17){this.facing=dy<0?0:4;}
+        else if(dy*dy<dx*dx*0.17){this.facing=dx>0?2:6;}
+        else if(dx>0){this.facing=dy<0?1:3;}
+        else {this.facing=dy<0?7:5;}
+    }
+    public Fighter(int team,int path,int type,double px,double py,int hp,int dmg,int radius,int delay,double pace) {
+        if(type==4){this.staff=new WeaponPoint();}
+        if(type==2 || type==5){this.fall=new FallPose();}
+        if(type==2){this.motion=new Motion();this.forged=new bool[3];this.relicCD=new int[3];this.potions=new int[2];}
+        this.heading=team==0?2.356:-0.785;this.wanted=this.heading;this.side=team; this.facing=team==0?1:5;this.lane=path; this.role=type; this.x=px; this.y=py;
+        this.life=hp; this.cap=hp; this.damage=dmg; this.reach=radius; this.period=delay; this.speed=pace;
+        this.SavePose();
+    }
+    public double Distance(double px,double py) {
+        double dx=this.x-px; double dy=this.y-py;
+        return Math.Sqrt(dx*dx+dy*dy);
+    }
+    public void Walk(double px,double py,double pace) {
+        double len=this.Distance(px,py);
+        if (len<0.01) { return; }
+        if (pace>len) { pace=len; }
+        if(this.swing==0 && this.cast==0){this.Turn(px-this.x,py-this.y);}
+        this.walk=3;this.stride+=pace;
+        this.x+=(px-this.x)*pace/len; this.y+=(py-this.y)*pace/len;
+    }
+    public void Heal(int amount) { this.life+=amount; if (this.life>this.cap) { this.life=this.cap; } }
+}
+
+public class Ripple {
+    public int tag; // 0 basic shot, 1 lance, 2 ward, 3 dash, 4 warning, 5 burst, 6 number, 7 impact
+    public int side;
+    public double x;
+    public double y;
+    public double tx;
+    public double ty;
+    public int time;
+    public int span;
+    public int power;
+    public Fighter source;
+    public Fighter target;
+    public int windup;
+    public int windupSpan;
+    public double launch;
+    public int warningSpan;
+    public int pulse;
+    public int signature;
+    public bool warned;
+    // Consecutive swept capsules, including their round ends. The warning
+    // asks about the same segments that can actually damage the player.
+    public bool Sweeps(Fighter victim,double x0,double y0,double dx,double dy){
+        double len=dx*dx+dy*dy;
+        double t=len>0?((victim.x-x0)*dx+(victim.y-y0)*dy)/len:0;
+        t=Math.Max(0.0,Math.Min(1.0,t));
+        return victim.Distance(x0+t*dx,y0+t*dy)<=SkillPlan.HitWidth;
+    }
+    public int Deadline(Fighter u){
+        if(this.side==u.side || this.time<=0 || u.life<=0){return 0;}
+        if(this.tag==4){
+            return this.time<=this.warningSpan && u.Distance(this.x,this.y)<=this.radius?this.time:0;
+        }
+        if(this.tag!=1 || (this.windup>0 && this.source.life<=0) || (this.pierced!=null && this.pierced.Contains(u))){return 0;}
+        double dx=(this.tx-this.x)/this.span;double dy=(this.ty-this.y)/this.span;
+        for(int i=0;i<this.time;i++){
+            int step=this.span-this.time+i;
+            if(this.Sweeps(u,this.x+dx*step,this.y+dy*step,dx,dy)){return this.windup+i+1;}
+        }
+        return 0;
+    }
+    public int radius;
+    public List<Fighter> pierced;
+    public int element; // 1 artillery, 2 thorn, 3 sanctuary
+    public int healing;
+    public bool primary;
+    public List<Fighter> volley;
+    public bool vortex;
+    public bool fiery;
+    public bool heavy;
+    public bool lethal;
+    public bool shattered;
+    public bool tonic;
+    public int blocked;
+    public int lane;
+    public bool personal;
+    public Ripple(int kind,int team,double px,double py,double endX,double endY,int duration,int amount) {
+        this.tag=kind; this.side=team; this.x=px; this.y=py; this.tx=endX; this.ty=endY;
+        this.span=duration; this.time=duration; this.power=amount;
+    }
+}
+
+// Commands use world coordinates and indices at the instant of input. The
+// tape owns no fighters, meshes or live battle references.
+public class MatchInput {
+    public int tick;
+    public int kind;
+    public int slot;
+    public int target=-1;
+    public double x;
+    public double y;
+}
+public class MatchTape {
+    int[] roster=new int[10];
+    int blue;
+    int red;
+    int level;
+    int tempo;
+    bool practice;
+    int cursor;
+    List<MatchInput> events=new List<MatchInput>();
+    public MatchTape(Battle g){
+        this.blue=g.blueSize;this.red=g.redSize;this.level=g.difficulty;
+        this.tempo=g.tempo;this.practice=g.practice;
+        for(int s=0;s<2;s++){for(int j=0;j<g.TeamHeroes(s);j++){this.roster[s*5+j]=g.Hero(s,j).heroId+1;}}
+    }
+    public void Add(Battle g,int kind,int slot,double x,double y,Fighter target){
+        MatchInput e=new MatchInput();e.tick=g.tick;e.kind=kind;e.slot=slot;e.x=x;e.y=y;
+        if(target!=null){for(int i=0;i<g.units.Count;i++){if(g.units[i]==target){e.target=i;break;}}}
+        this.events.Add(e);
+    }
+    public Battle Restart(){
+        this.cursor=0;
+        Battle g=new Battle(this.roster[0]-1,this.blue,this.red,this.roster[5]-1,this.roster);
+        g.SetTempo(this.tempo);g.difficulty=this.level;if(this.practice){g.FullLoadout();}
+        return g;
+    }
+    public void Next(Battle g){
+        while(this.cursor<this.events.Count){
+            MatchInput e=this.events[this.cursor];if(e.tick!=g.tick){break;}this.cursor++;
+            Fighter target=e.target>=0 && e.target<g.units.Count?g.units[e.target]:null;
+            if(e.kind==0){g.Move(e.x,e.y);}
+            if(e.kind==1){g.Order(e.x,e.y,target,e.slot==1);}
+            if(e.kind==2){g.Stop();}
+            if(e.kind==3){g.Cast(e.slot,e.x,e.y);}
+            if(e.kind==4){g.Buy(e.slot);}
+            if(e.kind==5){g.Craft(e.slot);}
+            if(e.kind==6){g.Activate(g.me,e.slot,e.x,e.y);}
+            if(e.kind==7){g.Drink(e.slot);}
+            if(e.kind==8){g.Scout(e.x,e.y);}
+            if(e.kind==9){g.MarkHero(target);}
+            if(e.kind==10){g.Rally(e.x,e.y);}
+            if(e.kind==11){g.RecallHome();}
+            if(e.kind==12){g.Imprint(g.me,e.slot);}
+            if(e.kind==13){g.queuedSlot=-1;}
+            if(e.kind==14){g.Learn(e.slot);}
+        }
+        g.Step();
+    }
+}
+
+public class Battle {
+    public MatchTape tape;
+    public List<Fighter> units=new List<Fighter>();
+    public List<Ripple> fx=new List<Ripple>();
+    public Valley valley=new Valley();
+    public Fighter me;
+    public DeathRecap recap=new DeathRecap();
+    public Fighter focus;
+    public Fighter priority;
+    public int orderTime;
+    public int difficulty=1;
+    public int beacon;
+    public int scouting;
+    public double beaconX;
+    public double beaconY;
+    public int dodges;
+    public int assists;
+    public int counterShots;
+    public int[] fury=new int[2];
+    public int[] regen=new int[2];
+    public int[] claims=new int[2];
+    // Buildings stay in slots 0..7. Heroes, camps and minions follow the
+    // configured roster sizes so a match can grow beyond the original 3v3.
+    public int blueSize;
+    public int redSize;
+    public int heroStart=8;
+    public int campStart;
+    public int troopStart;
+    public Fighter[] fallenTroops=new Fighter[16];
+    int nextFall;
+    public int signal=-1;
+    public int ping;
+    public int tick;
+    public int tempo;
+    public int season=1;
+    public int[] lookout=new int[2];
+    public int[] keeper=new int[2];
+    public int crownSide=-1;
+    public int crownTime;
+    public int crownSpawn;
+    public int crownKill;
+    public int[] crownHits=new int[2];
+    public int crownStrikes;
+    public int crownBotStrikes;
+    public const int CrownBonus=75;
+    public void SetTempo(int mode){
+        if(this.tick!=0 || mode<0 || mode>2){return;}
+        this.tempo=mode;this.season=1+2*mode;
+        for(int i=0;i<8;i++){
+            Fighter fort=this.units[i];
+            fort.cap=(fort.role==0?1800:1480)*this.season;fort.life=fort.cap;
+        }
+    }
+    public int Experience(Fighter u){return this.rules.Experience(u,this.tick)/this.season;}
+    public int WavePeriod(){return 740+this.tempo*110;}
+    public int TideTime(){return 12000*this.season;}
+    public int SiegeTime(){return this.TideTime()/2;}
+    public int CoreErosion(){return 24*this.season;}
+    // Pulses still needed, including a final partial hit. The HUD is drawn
+    // after Step, so the next pulse is always on the next whole second.
+    public int TideSeconds(Fighter core){
+        if(this.tick<this.TideTime() || this.result!=0 || core.role!=0 || core.life<=0 || this.Locked(core)){return 0;}
+        return (core.life+this.CoreErosion()-1)/this.CoreErosion();
+    }
+    public int[] tideLoss=new int[2];
+    public int[] heroLoss=new int[2];
+    public Fighter finisher;
+    public int TowerTime(){return this.TideTime()+4500;}
+    public int result; // 1 blue win, 2 red win
+    public int blue;
+    public int red;
+    public int kills;
+    public int deaths;
+    public int farm;
+    public int gold=125;
+    const int StockLimit=3;
+    string[] heroes=new string[]{"逐浪弓手","礁卫","潮汐法师","夜刃","海皇","赤焰炮手","翠羽灵使","霜翎","烽桥卫","星澜","血珊","渊戟","雷铳","月桂","沙隼"};
+    public string HeroName(int style){return this.heroes[style];}
+    string[] goods=new string[]{"潮刃","贝甲","逐流靴","远潮镜","风暴棱晶","守潮心核","绯红药剂","疾风药剂"};
+    string[] effects=new string[]{"攻击 +9，强化 Q 和 R","生命上限 +135","移速 +0.35，攻击间隔 −0.06 秒","普攻射程 +24","技能强度 +35","生命上限 +100，技能强度 +6","D 使用，立即回复 145 生命","T 使用，移速 +45%，持续 5 秒"};
+    int[] costs=new int[]{100,100,125,125,150,150,45,35};
+    public Relic[] relics=new Relic[]{
+        new Relic("焰羽弩","X","重置普攻，4 秒内普攻伤害 +20",1,4,85,16),
+        new Relic("珠母圣盾","C","附近友方英雄获得 140 护盾，持续 3 秒",2,6,95,22),
+        new Relic("霆渊星仪","V","指针处爆发 95 伤害，减速 2 秒",3,5,90,18)};
+    int[] buildOrder=new int[]{1,4,3,5,2,6, 2,6,1,4,3,5, 5,3,2,6,4,1, 3,5,1,4,2,6, 1,4,2,6,5,3, 1,4,5,3,2,6, 5,3,2,6,1,4};
+    // In tutorial matches allies keep their original basic-item progression.
+    int[] basicOrder=new int[]{1,3,4,5,2,6, 2,1,6,3,4,5, 5,4,6,2,3,1, 3,1,5,2,6,4, 1,2,4,3,6,5, 1,4,3,5,6,2, 5,6,2,3,4,1};
+    public int botCasts;
+    public CombatSound mix=new CombatSound();
+    // Fractions of the unobstructed E path after each 20 ms step.
+    double[] dashCurve=new double[]{0,0.205,0.4375,0.609375,0.75,0.859375,0.9375,0.984375,1};
+    public bool practice;
+    public Rules rules=new Rules();
+    public Tactics brain=new Tactics();
+    public int rank=1;
+    public int blades;
+    public int armor;
+    public int pearl;
+    public int recall;
+    public int sound;
+    public int queuedSlot=-1;
+    double queuedX;
+    double queuedY;
+    public int notice;
+    public string message="";
+    public double aimX;
+    public double aimY;
+    public bool moving;
+    public bool attackMove;
+    public bool holding;
+    public int attackInterval;
+    Fighter preferred;
+    double cursorX;
+    double cursorY;
+    public int[] cd=new int[4];
+    public int[] duration=new int[4];
+    public Battle(int style) { this(style,3,3); }
+    public Battle(int style,int blueCount,int redCount) {this(style,blueCount,redCount,-1);}
+    public Battle(int style,int blueCount,int redCount,int enemyStyle) {this(style,blueCount,redCount,enemyStyle,null);}
+    public Battle(int style,int blueCount,int redCount,int enemyStyle,int[] picks) {
+        this.blueSize=blueCount<1?1:(blueCount>5?5:blueCount);
+        this.redSize=redCount<1?1:(redCount>5?5:redCount);
+        this.campStart=this.heroStart+this.blueSize+this.redSize;
+        this.troopStart=this.campStart+2;
+        // Buildings occupy 0..7. The configurable hero roster follows them.
+        for(int s=0;s<2;s++) {
+            int n=s*16;
+            this.units.Add(new Fighter(s,0,0,this.valley.X(0,n),this.valley.Y(0,n),1800,42,210,39,0.0));
+            for(int j=0;j<3;j++) {
+                int pad=4+s*8;
+                this.units.Add(new Fighter(s,j,1,this.valley.X(j,pad),this.valley.Y(j,pad),1480,53,226,40,0.0));
+            }
+        }
+        // Swap the selected hero to the lead position. Each faction has a unique lineup.
+        if(style<0 || style>=15){style=0;}
+        int[] spawnX=new int[]{122,171,104,30,252};
+        int[] spawnY=new int[]{158,44,75,214,-53};
+        for(int team=0;team<2;team++) {
+            int lead=team==1 && enemyStyle>=0 && enemyStyle<15?enemyStyle:style;
+            int count=this.TeamHeroes(team);Fighter home=this.units[team*4];int dir=1-2*team;
+            int[] order=new int[]{lead,1,2,3,4};bool[] used=new bool[15];used[lead]=true;
+            // Reserve explicit choices first. Zero means automatic fill, so old matches keep their lane order.
+            for(int j=1;j<count;j++){
+                int choice=picks==null?-1:picks[team*5+j]-1;
+                if(choice>=0 && choice<15 && !used[choice]){order[j]=choice;used[choice]=true;}else{order[j]=-1;}
+            }
+            for(int h=0;h<count;h++) {
+                if(order[h]<0){int choice=h==lead?0:h;while(used[choice]){choice=(choice+1)%15;}order[h]=choice;used[choice]=true;}
+                int path=count==1?2:h%3;
+                Fighter u=new Fighter(team,path,2,home.x+dir*spawnX[h],home.y-dir*spawnY[h],480,30,142,33,3.05);
+                u.SelectHero(order[h]);u.spell=0;
+                u.flank=h>=3?-74:72;u.purse=125;
+                this.rules.Init(u);
+                u.life=u.cap;this.units.Add(u);
+            }
+        }
+        this.me=this.Hero(0,0);this.me.learned=0;
+        for(int i=0;i<4;i++){this.duration[i]=this.rules.Cool(this.me.style,i);}
+        for(int k=0;k<2;k++){
+            Fighter beast=new Fighter(2,k,5,this.valley.CampX(k),this.valley.CampY(k),570,31,235,56,0.0);
+            beast.style=k;beast.heading=k==0?0.7:-2.44;beast.wanted=beast.heading;
+            this.units.Add(beast);
+        }
+        this.Wave();
+    }
+    public int Towers(int team) {
+        int n=0;for(int lane=1;lane<=3;lane++){if(this.units[team*4+lane].life>0){n++;}}return n;
+    }
+    public bool Locked(Fighter u) { return u.role==0 && this.Towers(u.side)>0; }
+    // Recheck at impact. Clearing the last attacker cancels the bonus even
+    // for a projectile already in the air. Fast matches keep normal towers.
+    public int SiegeBonus(Fighter fort){
+        if(fort.role>1 || this.tick<this.SiegeTime() || fort.life<=0){return 0;}
+        if((fort.role==1 && this.tempo==0) || this.Locked(fort)){return 0;}
+        for(int i=this.troopStart;i<this.units.Count;i++){
+            Fighter troop=this.units[i];
+            if(troop.side!=fort.side && troop.life>0 && troop.Distance(fort.x,fort.y)<=fort.reach){
+                int extra=this.crownTime>0 && this.crownSide==troop.side?Battle.CrownBonus:0;
+                return (fort.role==0?100:50)+extra;
+            }
+        }
+        return 0;
+    }
+    public bool CannonWave(int wave){return wave%3==2;}
+    public bool GuardWave(int side,int lane,int wave){
+        Fighter fort=this.units[(1-side)*4+1+lane];
+        if(fort.life>0 || fort.brokenAt<0){return false;}
+        int since=wave-fort.brokenAt/this.WavePeriod();
+        return since>0 && since%2==1;
+    }
+    public void Wave() {
+        int bonus=this.tick/(1200*this.season);
+        int wave=this.tick/this.WavePeriod();
+        for(int s=0;s<2;s++) {
+            Fighter home=this.units[s*4];
+            for(int j=0;j<3;j++) {
+                int first=s==0?1:15;
+                double dx=this.valley.X(j,first)-home.x;double dz=this.valley.Y(j,first)-home.y;
+                double len=Math.Sqrt(dx*dx+dz*dz);dx/=len;dz/=len;
+                for(int k=0;k<3;k++) {
+                    bool bow=k==2;
+                    bool cannon=bow && this.CannonWave(wave);
+                    bool guard=k==0 && this.GuardWave(s,j,wave);
+                    double dist=Math.Min(344.0,len)-(bow?(cannon?110:86):0);
+                    double cross=(k==0?-38.0:(k==1?38.0:0))*(1-2*s);
+                    int hp=guard?245:(cannon?164:(bow?90:152));
+                    int power=guard?21:(cannon?29:(bow?18:14));
+                    Fighter troop=new Fighter(s,j,bow?4:3,home.x+dx*dist-dz*cross,home.y+dz*dist+dx*cross,
+                        hp+bonus*9,power+bonus,cannon?158:(guard?58:(bow?113:48)),cannon?64:(guard?45:41),2.66);
+                    troop.style=cannon?3:(guard?4:k);
+                    if(len-dist<64){troop.marker=2;}
+                    troop.Turn(dx,dz);troop.heading=troop.wanted;troop.SavePose();this.units.Add(troop);
+                }
+            }
+        }
+    }
+    public int Sight(Fighter u){return u.role==0?550:(u.role==1?434:(u.role==2?480:275));}
+    public bool Sees(int side,double x,double y){
+        if(this.tempo>0){
+            for(int k=0;k<2;k++){
+                if(this.lookout[k]>0 && this.keeper[k]==side && this.CampUnit(k).Distance(x,y)<=570){return true;}
+            }
+        }
+        if(side==0 && this.beacon>0){double dx=x-this.beaconX;double dy=y-this.beaconY;if(dx*dx+dy*dy<=202500){return true;}}
+        for(int i=0;i<this.units.Count;i++){
+            Fighter eye=this.units[i];if(eye.side!=side || eye.life<=0){continue;}
+            double dx=x-eye.x;double dy=y-eye.y;int radius=this.Sight(eye);
+            if(dx*dx+dy*dy<=radius*radius){return true;}
+        }
+        return false;
+    }
+    public bool Concealed(int side,Fighter u){
+        if(u.role!=2 || u.side==side || u.exposed>0){return false;}
+        int patch=this.valley.Brush(u.x,u.y);if(patch<0){return false;}
+        if(side==0 && this.beacon>0 && u.Distance(this.beaconX,this.beaconY)<=450){return false;}
+        for(int i=0;i<this.units.Count;i++){
+            Fighter eye=this.units[i];if(eye.life<=0 || eye.side!=side){continue;}
+            if(eye.Distance(u.x,u.y)<55 || this.valley.Brush(eye.x,eye.y)==patch){return false;}
+        }
+        return true;
+    }
+    public bool Spotted(int side,Fighter u){return this.Sees(side,u.x,u.y) && !this.Concealed(side,u);}
+    public bool Visible(Fighter u){return u.side==0 || u.role<2 || this.Spotted(0,u);}
+    public void Scout(double x,double y){
+        if(this.tape!=null){this.tape.Add(this,8,0,x,y,null);}
+        if(this.scouting!=0 || this.me.life<=0){return;}
+        double distance=this.me.Distance(x,y);
+        if(distance>300){x=this.me.x+(x-this.me.x)*300/distance;y=this.me.y+(y-this.me.y)*300/distance;}
+        int pos=this.valley.Snap(x,y);this.beaconX=this.valley.CenterX(pos);this.beaconY=this.valley.CenterY(pos);
+        this.beacon=1500;this.scouting=2200;this.Say("潮灯已点亮  ·  提供 30 秒视野");this.sound=3;
+    }
+    public void Say(string text) { this.message=text; this.notice=102; }
+    public void Move(double x,double y){
+        if(this.tape!=null){this.tape.Add(this,0,0,x,y,null);}
+        if(this.me.swing>8){this.CancelDraw(null);}this.MoveTo(x,y);
+    }
+    void MoveTo(double x,double y){
+        if(this.me.life<=0){return;}
+        this.recall=0;this.focus=null;this.moving=true;
+        this.attackMove=false;this.preferred=null;this.holding=false;
+        int pos=this.valley.Snap(x,y);
+        this.aimX=this.valley.Open(x,y)?x:this.valley.CenterX(pos);
+        this.aimY=this.valley.Open(x,y)?y:this.valley.CenterY(pos);
+    }
+    public bool Selectable(Fighter u){return u!=null && u.side!=0 && u.life>0 && this.Visible(u);}
+    // Count released allied ranged shots only. The new attack wins a tie
+    // because effects resolve newest first. Never predict an unissued order.
+    public int PendingDamage(Fighter hero,Fighter u){
+        int wait=Math.Max(1,Math.Max(hero.reload,hero.cast));
+        int interval=hero.rapid>wait?hero.period/2:hero.period;
+        int arrival=wait+hero.DrawTime(interval)+hero.FlightTime(u);
+        int total=0;
+        for(int i=0;i<this.fx.Count;i++){
+            Ripple e=this.fx[i];
+            if(e.tag!=0 || e.target!=u || e.side!=hero.side || e.windup>0 || e.time>=arrival || e.source.Melee()){continue;}
+            int damage=e.power;
+            if(e.source.role==2 && this.fury[hero.side]>e.time){damage=damage*5/4;}
+            if(u.ward>=e.time){damage=(damage+2)/3;}
+            total+=damage;
+        }
+        return total;
+    }
+    public int FarmPower(Fighter hero,Fighter u){
+        int power=hero.damage+(hero.empowered>0?20:0);
+        if(this.fury[hero.side]>0){power=power*5/4;}
+        if(u.ward>0){power=(power+2)/3;}
+        return power;
+    }
+    // 1 gold (already low), 2 cyan (in-flight damage opens the window).
+    public int FarmHint(Fighter u,int pending){
+        if((u.role!=3 && u.role!=4) || u.side!=1 || u.life<=0 || this.me.life<=0 || this.me.Distance(u.x,u.y)>this.me.reach || !this.Visible(u)){return 0;}
+        int hp=u.life+u.barrier;
+        int power=this.FarmPower(this.me,u);
+        if(hp<=pending || hp-pending>power){return 0;}
+        return hp<=power?1:2;
+    }
+    public bool LastHit(Fighter u){return this.FarmHint(u,this.PendingDamage(this.me,u))>0;}
+    public Ripple TowerShot(Fighter tower){
+        if(tower.role!=1 || tower.life<=0 || !this.Sees(0,tower.x,tower.y)){return null;}
+        for(int i=this.fx.Count-1;i>=0;i--){
+            Ripple e=this.fx[i];
+            if(e.tag==0 && e.source==tower && e.target.life>0 && this.Visible(e.target)){return e;}
+        }
+        return null;
+    }
+    bool Tracks(Fighter tower,Fighter target){
+        return tower.life>0 && target!=null && target.life>0 && tower.Distance(target.x,target.y)<=tower.reach && !this.Concealed(tower.side,target);
+    }
+    public Fighter SeenLock(Fighter tower){
+        Fighter v=tower.lockOn;
+        if(!this.Tracks(tower,v) || !this.Visible(v) || (tower.side!=0 && !this.Sees(0,tower.x,tower.y))){return null;}
+        return v;
+    }
+    void LockTower(Fighter tower,Fighter target){
+        if(tower.lockOn==target){return;}
+        tower.TrackTarget(target);
+        if(target==this.me){this.mix.TowerWarning(this.tick);}
+    }
+    public void Order(double x,double y,Fighter pick,bool attack){
+        if(this.tape!=null){this.tape.Add(this,1,attack?1:0,x,y,pick);}
+        if(this.me.life<=0 || this.result!=0){return;}
+        if(!this.Selectable(pick)){pick=null;}
+        if(pick!=null && this.Locked(pick)){this.Say("先摧毁三座敌塔，解除核心护盾");return;}
+        // An attack move remembers a point. Only a direct order follows a unit.
+        if(!attack && (pick!=null || this.me.swing>8)){this.CancelDraw(pick);}
+        if(pick!=null && !attack){x=pick.x;y=pick.y;}
+        this.MoveTo(x,y);
+        this.attackMove=attack;
+        if(attack){this.preferred=pick;this.cursorX=x;this.cursorY=y;}else{this.focus=pick;}
+    }
+    // Scripted inputs have world coordinates, without a screen or a camera.
+    public void Go(double px,double py){
+        Fighter pick=null;double best=1.0;
+        for(int i=0;i<this.units.Count;i++){
+            Fighter u=this.units[i];double d=u.Distance(px,py);
+            if(d<best && this.Selectable(u)){best=d;pick=u;}
+        }
+        this.Order(px,py,pick,false);
+    }
+    public void Halt(){
+        this.queuedSlot=-1;this.moving=false;this.focus=null;this.recall=0;
+        this.attackMove=false;this.preferred=null;this.holding=false;
+    }
+    public void RecallHome(){
+        if(this.me.life<=0){return;}
+        if(this.tape!=null){this.tape.Add(this,11,0,0,0,null);}
+        this.CancelDraw(null);this.Halt();this.recall=125;
+    }
+    public void Stop(){
+        if(this.tape!=null){this.tape.Add(this,2,0,0,0,null);}
+        if(this.me.life<=0){return;}
+        this.Halt();this.holding=true;this.CancelDraw(null);
+    }
+    void CancelDraw(Fighter keep){
+        if(this.me.swing<=7){return;}
+        // Cancel the draw, never remove a projectile already in flight.
+        for(int i=this.fx.Count-1;i>=0;i--){
+            Ripple e=this.fx[i];
+            if(e.tag==0 && e.source==this.me && e.windup>0 && e.target!=keep){
+                this.fx.RemoveAt(i);this.me.swing=0;this.me.reload=0;
+            }
+        }
+    }
+    public Fighter AttackPick(double x,double y,Fighter pick){
+        Fighter best=null;double distance=10000;
+        for(int i=0;i<this.units.Count;i++){
+            Fighter v=this.units[i];
+            if(v.side==0 || v.life<=0 || (v.role==5 && v!=pick) || this.Locked(v)){continue;}
+            if(this.me.Distance(v.x,v.y)>this.me.reach || !this.Visible(v)){continue;}
+            if(v==pick){return v;}
+            double d=v.Distance(x,y);
+            if(d<distance){distance=d;best=v;}
+        }
+        return best;
+    }
+    public void Buy(int item) {
+        if(this.tape!=null){this.tape.Add(this,4,item,0,0,null);}
+        if(item<1 || item>8 || this.result!=0){return;}
+        if(item<=6 && this.me.items[item-1]){this.Say(this.ItemName(item)+" 已装备");return;}
+        if(item>=7 && this.me.potions[item-7]>=Battle.StockLimit){this.Say("每种药剂最多携带 3 瓶");return;}
+        int price=this.ItemCost(item);
+        if(this.gold<price){this.Say("还差 "+Convert.ToString(price-this.gold)+" 金");return;}
+        this.gold-=price;this.sound=3;
+        if(item<=6){this.ApplyItem(this.me,item);}else{this.me.potions[item-7]++;}
+        this.Say(this.ItemName(item)+"  ·  "+this.ItemDescription(item));
+    }
+    public void Drink(int kind){
+        if(this.tape!=null){this.tape.Add(this,7,kind,0,0,null);}
+        if(kind<0 || kind>1 || this.me.life<=0 || this.result!=0){return;}
+        if(this.me.potions[kind]==0){this.Say("按 P 购买"+this.ItemName(7+kind));return;}
+        if(this.me.potionCD>0){this.Say("药剂冷却中");return;}
+        if(kind==0 && this.me.life==this.me.cap){this.Say("生命已满");return;}
+        this.Consume(this.me,kind);this.Say("已使用"+this.ItemName(7+kind));
+    }
+    void Consume(Fighter u,int kind){
+        if(u.life<=0 || u.potionCD>0 || u.potions[kind]<=0){return;}
+        int before=u.life;u.potions[kind]--;u.potionCD=400;
+        if(kind==0){u.Heal(145);}else{u.haste=250;}
+        if(!this.Visible(u)){return;}
+        string cue=kind==0?"heal":"rush";
+        if(u==this.me){
+            if(kind==1){this.sound=0;}
+            this.mix.Offer(this.tick,1,cue,kind==0?34:46,100,2);
+        }else if(u.Distance(this.me.x,this.me.y)<390){
+            this.mix.At(this.tick,6,cue,17,33,7,u.x-this.me.x);
+        }
+        this.fx.Add(new Ripple(2,u.side,u.x,u.y,0,0,24,0));
+        Ripple label=new Ripple(6,u.side,u.x,u.y,u.x,u.y,36,0);
+        label.tonic=true;label.healing=u.life-before;label.lane=u.motion.lane;
+        u.motion.lane=(u.motion.lane+1)%3;this.fx.Add(label);
+    }
+    public int ItemCost(int item){return this.costs[item-1];}
+    public string ItemName(int item){return this.goods[item-1];}
+    public string ItemDescription(int item){return this.effects[item-1];}
+    void ApplyItem(Fighter target,int item){
+        if(target.items[item-1]){return;}
+        target.items[item-1]=true;target.itemCount++;
+        if(item==1){target.damage+=9;if(target==this.me){this.blades++;}}
+        if(item==2){target.cap+=135;if(target==this.me){this.armor++;}if(target.life>0){target.Heal(135);}}
+        if(item==3){target.speed+=0.35;target.period-=3;}
+        if(item==4){target.reach+=24;}
+        if(item==5){target.spellPower+=35;}
+        if(item==6){target.cap+=100;target.spellPower+=6;if(target.life>0){target.Heal(100);}}
+    }
+    // Keep component ownership for stat queries. A forged pair occupies one display slot.
+    public int ForgeCost(Fighter u,int index){
+        if(u.forged[index]){return 0;}
+        Relic r=this.relics[index];int price=r.fee;
+        if(!u.items[r.left-1]){price+=this.ItemCost(r.left);}
+        if(!u.items[r.right-1]){price+=this.ItemCost(r.right);}
+        return price;
+    }
+    void FinishPair(Fighter u,int index){
+        Relic r=this.relics[index];this.ApplyItem(u,r.left);this.ApplyItem(u,r.right);u.forged[index]=true;
+    }
+    // Practice, scripted exhibitions and isolated ability tests use the full kit.
+    public void OpenSkills(){
+        for(int j=this.heroStart;j<this.campStart;j++){this.units[j].learned=15;}
+    }
+    public void FullLoadout(){
+        if(this.tick!=0 || this.practice){return;}
+        this.practice=true;this.OpenSkills();
+        for(int j=this.heroStart;j<this.campStart;j++){
+            for(int i=0;i<3;i++){this.FinishPair(this.units[j],i);}
+        }
+    }
+    public void Craft(int index){
+        if(this.tape!=null){this.tape.Add(this,5,index,0,0,null);}
+        if(index<0 || index>=3 || this.result!=0){return;}
+        Relic r=this.relics[index];int cost=this.ForgeCost(this.me,index);
+        if(cost==0){this.Say(r.name+" 已合成");return;}
+        if(this.gold<cost){this.Say("合成"+r.name+"还差 "+Convert.ToString(cost-this.gold)+" 金");return;}
+        this.gold-=cost;this.FinishPair(this.me,index);this.sound=3;
+        this.Say("合成成功  ·  "+r.name+"    返回战场按 "+r.key+" 使用");
+    }
+    public bool CanImprint(Fighter u){
+        return this.tempo>0 && u.imprint<0 && u.forged[0] && u.forged[1] && u.forged[2];
+    }
+    public void Imprint(Fighter u,int branch){
+        if(u==this.me && this.tape!=null){this.tape.Add(this,12,branch,0,0,null);}
+        if(branch<0 || branch>2 || this.result!=0 || !this.CanImprint(u)){return;}
+        if(u==this.me){
+            if(this.gold<120){this.Say("铭刻需要 120 金");return;}
+            this.gold-=120;this.sound=3;this.Say("铭刻完成  ·  本局生效");
+        }else{
+            if(u.purse<120){return;}
+            u.purse-=120;
+        }
+        u.imprint=branch;
+        if(branch==0){u.damage+=6;u.period-=2;}
+        if(branch==1){u.cap+=115;if(u.life>0){u.Heal(115);}}
+        if(branch==2){u.spellPower+=24;}
+    }
+    void ShopBot(Fighter bot){
+        for(int i=0;this.difficulty>0 && i<3;i++){
+            Relic r=this.relics[i];
+            if(!bot.forged[i] && bot.items[r.left-1] && bot.items[r.right-1]){
+                if(bot.purse>=r.fee){bot.purse-=r.fee;this.FinishPair(bot,i);}return;
+            }
+        }
+        if(bot.itemCount<6){
+            int pos=bot.style*6+bot.itemCount;
+            int item=this.difficulty==0?this.basicOrder[pos]:this.buildOrder[pos];int price=this.ItemCost(item);
+            if(bot.purse>=price){bot.purse-=price;this.ApplyItem(bot,item);}
+            return;
+        }
+        if(this.difficulty==0){return;}
+        if(this.CanImprint(bot) && bot.potions[0]>0){
+            bool defend=bot.losses>bot.takedowns+1 || bot.style==1 || bot.style==4;
+            this.Imprint(bot,defend?1:(bot.style==2 || bot.style==6?2:0));return;
+        }
+        // Secure one of each before buying spares. Save for the first heal.
+        int kind=bot.potions[0]<=bot.potions[1]?0:1;
+        int cost=this.ItemCost(7+kind);
+        if(bot.potions[kind]<Battle.StockLimit && bot.purse>=cost){bot.purse-=cost;bot.potions[kind]++;}
+    }
+    public void Activate(Fighter u,int index,double px,double py){
+        if(u==this.me && this.tape!=null){this.tape.Add(this,6,index,px,py,null);}
+        if(index<0 || index>=3 || u.role!=2 || u.life<=0 || this.result!=0){return;}
+        Relic r=this.relics[index];
+        if(!u.forged[index]){if(u==this.me){this.Say("按 P 合成"+r.name);}return;}
+        if(u.relicCD[index]>0){if(u==this.me){this.Say(r.name+" 冷却中");}return;}
+        u.relicCD[index]=r.cooldown;
+        if(u==this.me){this.mix.Offer(this.tick,9,index==0?"pull":(index==1?"shield":"charge"),42,100,3);this.recall=0;this.Say(r.name+"  ·  "+r.description);}else{this.botCasts++;}
+        if(index==0){u.reload=0;u.empowered=200;}
+        if(index==1){
+            for(int j=this.heroStart;j<this.campStart;j++){
+                Fighter mate=this.units[j];
+                if(mate.side!=u.side || mate.life<=0 || u.Distance(mate.x,mate.y)>210){continue;}
+                mate.barrier=140;mate.barrierTime=150;
+                this.fx.Add(new Ripple(2,u.side,mate.x,mate.y,0,0,19,0));
+            }
+        }
+        if(index==2){
+            double d=u.Distance(px,py);
+            if(d>285){px=u.x+(px-u.x)*285/d;py=u.y+(py-u.y)*285/d;}
+            Ripple ring=new Ripple(4,u.side,px,py,0,0,24,95);
+            ring.source=u;ring.radius=112;ring.warningSpan=24;ring.vortex=true;this.fx.Add(ring);u.exposed=65;
+        }
+    }
+    bool UseBotPotion(Fighter u,bool danger){
+        if(u.potionCD>0 || (u.potions[0]==0 && u.potions[1]==0)){return false;}
+        Fighter home=this.units[u.side*4];double gap=u.Distance(home.x,home.y);
+        bool recovering=!danger && (gap<165 || (u.retreat && gap<300));
+        if(!recovering && u.potions[0]>0 && u.life*100<=u.cap*58){
+            this.Consume(u,0);return true;
+        }
+        if(u.potions[1]==0 || u.haste>0){return false;}
+        bool fleeing=u.retreat && gap>300;
+        bool reinforce=u.post!=null && u.life*4>=u.cap*3 && !danger && u.Distance(u.post.x,u.post.y)>750;
+        if(!fleeing && !reinforce){return false;}
+        this.Consume(u,1);return true;
+    }
+    void UseBotRelics(Fighter u,int level){
+        // Beginner matches leave relic timing to the human player on both sides.
+        if(this.difficulty==0 || u.itemCount<2 || this.tick%10!=0){return;}
+        Fighter nearby=null;double best=285;bool hurt=false;
+        for(int j=this.heroStart;j<this.campStart;j++){
+            Fighter hero=this.units[j];if(hero.life<=0){continue;}
+            double d=u.Distance(hero.x,hero.y);
+            if(hero.side==u.side){if(d<=210 && hero.life*5<hero.cap*3 && hero.barrier<35){hurt=true;}}
+            else if(d<=best && this.Spotted(u.side,hero)){best=d;nearby=hero;}
+        }
+        if(hurt && u.forged[1] && u.relicCD[1]==0 && (nearby!=null || u.marked>0)){
+            this.Activate(u,1,u.x,u.y);return;
+        }
+        if(this.UseBotPotion(u,nearby!=null || u.marked>0)){return;}
+        if(u.intent!=null && u.Distance(u.intent.x,u.intent.y)<=285 && this.Spotted(u.side,u.intent)){
+            nearby=u.intent;best=u.Distance(nearby.x,nearby.y);
+        }
+        if(nearby==null || this.ExposedToTower(u,nearby)){return;}
+        if(u.forged[0] && u.relicCD[0]==0 && best<=u.reach && u.reload>5){this.Activate(u,0,u.x,u.y);return;}
+        if(u.forged[2] && u.relicCD[2]==0 && nearby.slow<40){
+            int lead=level==2?18:0;this.Activate(u,2,nearby.x+lead*nearby.vx,nearby.y+lead*nearby.vy);
+        }
+    }
+    void Contact(Fighter a,Fighter b,int amount,int block){
+        bool heavy=amount>=75 || (amount>=48 && a.role==2 && (a.style==1 || a.style==3 || a.style==4));
+        bool lethal=amount>=b.life;bool personal=a==this.me || b==this.me;
+        if(b.role==2 && amount>0){b.motion.Hurt(b,a,this.tick,amount,heavy);}
+        if((a.role!=2 && b.role!=2) || !this.Sees(0,b.x,b.y)){return;}
+        Ripple hit=new Ripple(7,a.side,b.x,b.y,a.x,a.y,heavy || lethal?16:11,b.ContactHeight());
+        hit.heavy=heavy;hit.lethal=lethal;hit.blocked=block;hit.personal=personal;hit.shattered=block>0 && b.barrier==0;
+        hit.element=a.role==2?a.style+1:0;this.fx.Add(hit);
+        this.mix.Contact(this.tick,this.me,a,b,heavy,lethal,amount,block);
+        if(!personal){return;}
+        if(amount>0 || block>0){
+            Ripple text=new Ripple(6,a.side,b.x,b.y,a.x,a.y,32,amount>b.life?b.life:amount);
+            text.blocked=block;text.heavy=heavy;text.lethal=lethal;
+            if(b.role==2){text.lane=b.motion.lane;b.motion.lane=(b.motion.lane+1)%3;}
+            this.fx.Add(text);
+        }
+    }
+    public void Hit(Fighter a,Fighter b,int amount) {
+        if(b.life<=0 || this.Locked(b)){return;}
+        if(b.role==5){
+            if(a.role!=2){return;}
+            if(b.crowned && amount>0){this.crownHits[a.side]++;}
+            b.aggressor=a;b.anger=155;
+        }
+        if(a.role==5 && b.role!=2){return;}
+        if(a.role==2 && this.fury[a.side]>0){amount=amount*5/4;}
+        if(b.role==2){b.exposed=55;}
+        if(a.role==2 && b.role==2 && a.side!=b.side){
+            for(int i=b.side*4+1;i<=b.side*4+3;i++){
+                Fighter tower=this.units[i];
+                if(tower.life>0 && tower.Distance(a.x,a.y)<=tower.reach && tower.Distance(b.x,b.y)<=tower.reach+60){
+                    a.marked=100;
+                    Fighter prior=tower.lockOn;
+                    if(a.life>0 && (!this.Tracks(tower,prior) || prior.role!=2 || prior.marked==0)){this.LockTower(tower,a);}
+                }
+            }
+        }
+        if(a.role==2 && b.role==2 && a.heroId==3 && b.life*3<b.cap){amount=amount*5/4;}
+        if(b.ward>0){
+            if(b.bracing>0 && a.role==2 && a.side!=b.side){b.window=200;}
+            amount=(amount+2)/3;
+        }
+        if(b==this.me){this.recall=0;}
+        int block=0;
+        if(b.barrier>0){
+            block=amount>b.barrier?b.barrier:amount;
+            b.absorbed+=block;b.barrier-=block;amount-=block;
+        }
+        if(b==this.me){this.recap.Track(b,this.tick,amount,block);}
+        this.Contact(a,b,amount,block);
+        if(amount==0){return;}
+        if(a.IsCannon() && this.Sees(0,b.x,b.y)){
+            if(b.role!=2){
+                Ripple burst=new Ripple(7,a.side,b.x,b.y,a.x,a.y,13,b.role<2?92:27);
+                burst.heavy=true;burst.element=6;this.fx.Add(burst);
+            }
+            if(this.me.Distance(b.x,b.y)<380){this.mix.At(this.tick,14,"blast",21,78,7,b.x-this.me.x);}
+        }
+        if(b.role==1 || b.role==3 || b.role==4){
+            if(this.tick-b.struckAt>7){b.beforeHit=b.life;}
+            b.struckAt=this.tick;b.strikeAngle=Math.Atan2(a.x-b.x,a.y-b.y);
+            if(a.role!=2 && this.me.Distance(b.x,b.y)<350 && this.Visible(b)){
+                this.mix.At(this.tick,13,b.role==1?"stone":(a.role<2?"crush":(a.role==3?"steel":"pierce")),a.role<2?19:10,a.role<2?52:22,7,b.x-this.me.x);
+            }
+        }
+        if(a.role==2 && b.role==2 && a.side!=b.side){a.dealt+=amount>b.life?b.life:amount;}
+        if(b.role==0){
+            int applied=Math.Min(amount,b.life);
+            if(a.role==0){this.tideLoss[b.side]+=applied;}
+            if(a.role==2){this.heroLoss[b.side]+=applied;}
+        }
+        b.life-=amount;b.flash=6;
+        if(b.life>0){return;}
+        if(b.IsCannon() && this.Visible(b) && this.me.Distance(b.x,b.y)<380){
+            this.mix.At(this.tick,14,"crush",32,104,7,b.x-this.me.x);
+        }
+        if(b==this.priority){this.EndOrder();}
+        b.life=0;b.window=0;b.stacks=0;b.bracing=0;b.tideTime=0;b.intent=null;b.rescue=null;b.post=null;b.plan=0;b.empowered=0;b.barrier=0;b.barrierTime=0;
+        if(b.fall!=null){b.fall.Start(b,a,this.tick,this.Visible(b));}
+        if((b.role==3 || b.role==4) && this.Visible(b)){
+            Fighter old=this.fallenTroops[this.nextFall];
+            b.fall=old==null?new FallPose():old.fall;
+            if(old!=null){old.fall=null;}
+            b.fall.Start(b,a,this.tick,true);
+            this.fallenTroops[this.nextFall]=b;
+            this.nextFall=(this.nextFall+1)%this.fallenTroops.Length;
+        }
+        if(b.role==5){
+            int team=a.side;
+            this.claims[team]++;b.respawn=2250+this.tempo*750;b.anger=0;b.aggressor=null;
+            if(this.tempo>0){this.lookout[b.style]=2000;this.keeper[b.style]=team;}
+            if(b.crowned){
+                this.crownSide=team;this.crownTime=3000;this.crownKill=this.tick;
+            }else if(b.style==0){this.fury[team]=1500;}else{this.regen[team]=1500;}
+            if(team==0){this.gold+=35;}
+            for(int i=this.heroStart;i<this.campStart;i++){
+                Fighter mate=this.units[i];
+                if(mate.role==2 && mate.side==team && mate!=this.me){mate.purse+=35;}
+                if(mate.hunt==b.style){mate.hunt=-1;}
+            }
+            if(this.signal==b.style){this.ping=0;this.signal=-1;}
+            this.Say((team==0?"己方夺取":"敌方夺取")+(b.crowned?"潮冠巨钳  ·  带兵攻城额外 +75%  持续 60 秒":(b.style==0?"焰壳  ·  全队伤害提升 30 秒":"碧壳  ·  全队持续恢复 30 秒")));
+            this.sound=team==0?3:4;return;
+        }
+        if(a.role==2 && a!=this.me && b.side!=a.side){a.purse+=b.role==2?65:(b.role==1?80:b.Bounty());}
+        if(a.role==2 && (b.role==3 || b.role==4)){a.lastHits++;}
+        if(b.role==0){this.finisher=a;this.queuedSlot=-1;this.result=2-b.side;return;}
+        if(b.role==1){
+            b.TrackTarget(null);
+            b.brokenAt=this.tick;
+            if(this.me.Distance(b.x,b.y)<520 && this.Sees(0,b.x,b.y)){
+                this.mix.At(this.tick,12,"shatter",53,112,8,b.x-this.me.x);
+            }else{this.mix.Offer(this.tick,12,"shatter",24,68,8);}
+            if(b.side==1){this.gold+=80;this.Say(this.Towers(1)==0?"护盾解除！摧毁赤礁核心":"敌塔已破  +80 金   ·   转攻其余敌塔");}
+            else {this.Say(this.Towers(0)==0?"我方核心暴露！":"我方防御塔被摧毁");}
+        } else if(b.role==2){
+            b.losses++;if(a.role==2){a.takedowns++;
+                if(a.heroId==3 && a.life>0){if(a==this.me){this.cd[2]=0;}else{a.escape=0;}}
+            }
+            for(int k=this.heroStart;k<this.campStart;k++){
+                Fighter other=this.units[k];if(other.streakTarget==b){other.streakTarget=null;other.stacks=0;other.window=0;}
+            }
+            b.respawn=310+this.tick/(45*this.season);
+            b.fall.wait=b.respawn;b.motion.Clear();
+            if(b==this.me){
+                b.fall.killer=a.role==2?this.HeroName(a.heroId):(a.role==0?"核心":(a.role==1?"防御塔":(a.role==5?a.CampName():a.TroopName())));
+            }
+            if(b.side==1){this.blue++;}else{this.red++;}
+            if(a==this.me){this.kills++; this.gold+=65; this.Say("击败敌方英雄  +65 金");this.sound=3;}
+            if(b==this.me){this.deaths++;this.Halt();this.sound=4;}
+        } else if(b.side==1){
+            if(a==this.me){
+                this.gold+=b.Bounty();this.farm++;
+                if(this.Visible(b)){
+                    Ripple reward=new Ripple(6,0,b.x,b.y,a.x,a.y,39,b.Bounty());reward.element=5;this.fx.Add(reward);
+                    this.mix.Offer(this.tick,8,"coin",17,36,7);
+                }
+            }
+            else if(this.me.life>0 && this.me.Distance(b.x,b.y)<220.0){this.gold+=9;}
+        }
+    }
+    public int TeamHeroes(int side){return side==0?this.blueSize:this.redSize;}
+    public int HeroIndex(int side,int number){return this.heroStart+(side==0?0:this.blueSize)+number;}
+    public Fighter Hero(int side,int number){return this.units[this.HeroIndex(side,number)];}
+    public Fighter Support(int side){
+        int count=this.TeamHeroes(side);Fighter first=this.Hero(side,count>1?1:0);
+        for(int i=0;i<count;i++){Fighter u=this.Hero(side,i);if(u.style==2 && u!=this.me){return u;}}
+        return first;
+    }
+    public int CampIndex(int which){return this.campStart+which;}
+    public Fighter CampUnit(int which){return this.units[this.CampIndex(which)];}
+    public bool IsHeroIndex(int index){return index>=this.heroStart && index<this.campStart;}
+    public bool IsTroopIndex(int index){return index>=this.troopStart;}
+    public void Storm(Fighter owner,double px,double py,int delay,int damage,int radius){
+        Ripple zone=new Ripple(4,owner.side,px,py,0,0,delay,damage);
+        zone.source=owner;zone.radius=radius;zone.warningSpan=delay;this.fx.Add(zone);
+    }
+    public Ripple Danger(){
+        if(this.me.life<=0 || this.result!=0){return null;}
+        Ripple urgent=null;int first=0;
+        for(int i=0;i<this.fx.Count;i++){
+            Ripple e=this.fx[i];
+            int delay=e.Deadline(this.me);
+            if(delay==0 || (urgent!=null && delay>=first) || !this.Sees(0,e.x,e.y)){continue;}
+            urgent=e;first=delay;
+        }
+        return urgent;
+    }
+    SkillPlan plan=new SkillPlan();
+    void Fork(Fighter a,int power,int windup){
+        List<Fighter> volley=new List<Fighter>();
+        for(int k=0;k<this.plan.count;k++){
+            Ripple fork=new Ripple(1,a.side,a.x,a.y,this.plan.x[k],this.plan.y[k],13,power);
+            fork.source=a;fork.volley=volley;fork.windup=windup;fork.windupSpan=windup;fork.radius=a.items[0]?18:16;this.fx.Add(fork);
+        }
+    }
+    void Slash(Fighter a,int power){
+        a.motion.cutAt=this.tick;
+        Ripple cut=new Ripple(5,a.side,a.x,a.y,0,0,14,this.plan.radius);cut.element=4;this.fx.Add(cut);
+        for(int i=this.heroStart;i<this.units.Count;i++){
+            Fighter v=this.units[i];if(v.side!=a.side && v.life>0 && v.Distance(a.x,a.y)<=this.plan.radius){
+                int hp=v.life;this.Hit(a,v,power);
+                if(a.heroId==10 && v.role==2 && hp>v.life){this.Restore(a,a,(hp-v.life)*2/5);}
+            }
+        }
+    }
+    void Zone(Fighter a,double x,double y,int delay,int power,int radius,int kind,int heal){
+        this.Storm(a,x,y,delay,power,radius);Ripple zone=this.fx[this.fx.Count-1];zone.element=kind;zone.healing=heal;
+    }
+    void Barrage(Fighter a,int power){
+        for(int i=0;i<this.plan.count;i++){
+            this.Zone(a,this.plan.x[i],this.plan.y[i],22+i*12,power,this.plan.radius,1,0);
+            this.fx[this.fx.Count-1].pulse=i+1;
+        }
+    }
+    void Garden(Fighter a,double x,double y,int power){
+        for(int j=0;j<3;j++){
+            this.Zone(a,x,y,16+j*30,power,this.plan.radius,3,this.rules.Pulse(a));
+            Ripple garden=this.fx[this.fx.Count-1];garden.pulse=j+1;if(j>0){garden.warningSpan=30;}
+        }
+    }
+    void Cleanse(Fighter a){
+        for(int j=this.heroStart;j<this.campStart;j++){
+            Fighter ally=this.units[j];if(ally.life<=0 || ally.side!=a.side || a.Distance(ally.x,ally.y)>this.plan.radius){continue;}
+            this.Restore(a,ally,this.rules.Heal(a,ally==a)+(ally.slow>0?28:0));ally.slow=0;
+            Ripple glow=new Ripple(2,a.side,ally.x,ally.y,0,0,22,0);glow.element=3;this.fx.Add(glow);
+        }
+    }
+    void Salvo(Fighter a){a.reload=0;a.rapid=150;Ripple flare=new Ripple(2,a.side,a.x,a.y,0,0,18,0);flare.element=1;this.fx.Add(flare);}
+    void Dash(Fighter a){
+        a.goal=-1;a.landingX=this.plan.x[0];a.landingY=this.plan.y[0];
+        a.dash=8;a.cast=0;a.swing=0;a.reload=0;
+        if(a.motion.count>0){a.motion.Back(0).dash=8;}
+        else if(this.Visible(a)){a.motion.Record(a,this.tick,true);}
+        if(a.Distance(a.landingX,a.landingY)>5){
+            Ripple wake=new Ripple(3,a.side,a.x,a.y,a.landingX,a.landingY,19,0);wake.source=a;this.fx.Add(wake);
+        }
+        if(a.style==5){this.Zone(a,a.x,a.y,6,this.rules.Mine(a),SkillPlan.Mine,1,0);}
+        if(a.style==6 && a.ward<65){a.ward=65;}
+        if(a.heroId==14){a.window=110;a.haste=Math.Max(a.haste,60);}
+    }
+    void Restore(Fighter source,Fighter target,int amount){
+        int before=target.life;target.Heal(amount);
+        if(target.role==2){source.healing+=target.life-before;}
+    }
+    void Guard(Fighter a){
+        if(a.style==5){this.Salvo(a);return;}
+        if(a.style==6){this.Cleanse(a);return;}
+        this.fx.Add(new Ripple(2,a.side,a.x,a.y,0,0,24,0));
+        for(int i=this.heroStart;i<this.units.Count;i++){
+            Fighter u=this.units[i];if(u.life<=0 || u.Distance(a.x,a.y)>this.rules.Range(a.style,1)){continue;}
+            if(u.side==a.side){
+                if(u.role!=2 || (a.style==3 && u!=a)){continue;}
+                int duration=u==a?this.rules.Ward(a):this.rules.AllyWard(a);if(u.ward<duration){u.ward=duration;}
+                this.Restore(a,u,this.rules.Heal(a,u==a));
+                if(a.heroId==8 && u.barrier<52){u.barrier=52;u.barrierTime=120;}
+                if(a.style==1){a.bracing=duration;}
+                if(a.style==3 && u.haste<120){u.haste=120;}
+            }else if(a.style==1){this.Hit(a,u,this.rules.Shock(a));}
+        }
+    }
+    void Resolve(Fighter a,int slot,double px,double py,int level){
+        int style=a.style;this.plan.Solve(this,a,slot,px,py);
+        string cue=this.mix.Skill(style,slot);
+        if(a==this.me){this.mix.Offer(this.tick,slot==2?10:1,cue,slot==3?57:46,100+slot,2);}
+        else if(a.Distance(this.me.x,this.me.y)<420 && this.Visible(a)){
+            this.mix.At(this.tick,6,cue,23-(int)(a.Distance(this.me.x,this.me.y)/23),slot==3?80:51,5,a.x-this.me.x);
+        }
+        if(slot==1){this.Guard(a);return;}
+        a.Turn(px-a.x,py-a.y);a.cast=12;
+        if(slot==2){this.Dash(a);return;}
+        a.exposed=65;px=this.plan.x[0];py=this.plan.y[0];
+        if(slot==0){
+            int power=this.rules.Q(a);
+            if(style>=5){this.Zone(a,px,py,style==5?22:16,power,this.plan.radius,style==5?1:2,0);this.fx[this.fx.Count-1].primary=true;return;}
+            if(style==2){
+                this.Storm(a,px,py,18,power,this.plan.radius);
+                Ripple pool=this.fx[this.fx.Count-1];pool.primary=true;
+                if(a.heroId==9){pool.healing=48+a.spellPower/3;pool.element=3;}
+                return;
+            }
+            if(style==3){this.Slash(a,power);return;}
+            if(style==4){this.Fork(a,power,level<0?6:15);return;}
+            Ripple lance=new Ripple(1,a.side,a.x,a.y,px,py,14,power);
+            lance.source=a;lance.windup=level<0?5:17;lance.windupSpan=lance.windup;lance.radius=37+(a.items[0]?3:0);
+            if(level>=0){this.counterShots++;a.cast=24;a.shotCD=165;}
+            this.fx.Add(lance);return;
+        }
+        int damage=this.rules.R(a);
+        if(style==5){this.Barrage(a,damage);return;}
+        if(style==6){this.Garden(a,px,py,damage);return;}
+        if(style==2){
+            for(int j=0;j<3;j++){
+                this.Storm(a,px,py,25+j*19,damage,this.plan.radius);
+                Ripple wave=this.fx[this.fx.Count-1];wave.pulse=j+1;if(j>0){wave.warningSpan=19;}
+            }
+        }
+        else{this.Storm(a,px,py,style==3?16:(style==4?45:36),damage,this.plan.radius);}
+    }
+    public string LockedHint(int slot){
+        return slot==3?"大招将在 6 级解锁":"下一个基础技能在 "+Convert.ToString(this.me.level+1)+" 级解锁";
+    }
+    public void Learn(int slot){
+        if(this.result!=0 || this.me.life<=0 || slot<0 || slot>3 || this.me.Knows(slot)){return;}
+        if(!this.me.Available(slot)){this.Say(this.LockedHint(slot));return;}
+        if(this.tape!=null){this.tape.Add(this,14,slot,0,0,null);}
+        this.me.learned|=1<<slot;
+        this.Say("已学习 "+(slot==0?"Q":(slot==1?"W":"E")));
+    }
+    public const int Buffer=6;
+    public void Cast(int slot,double px,double py){
+        Fighter a=this.me;
+        if(slot<0 || slot>3 || a.life<=0 || this.result!=0){return;}
+        if(!a.Available(slot)){this.Say(this.LockedHint(slot));return;}
+        if(this.cd[slot]>Battle.Buffer || (a.dash>0 && slot==2)){return;}
+        if(this.tape!=null){this.tape.Add(this,3,slot,px,py,null);}
+        // A confirmed cast can spend an unassigned point. A preview never does.
+        if(!a.Knows(slot)){a.learned|=1<<slot;}
+        if(a.dash>0 || this.cd[slot]>0){
+            this.queuedSlot=slot;this.queuedX=px;this.queuedY=py;return;
+        }
+        this.queuedSlot=-1;this.CastNow(slot,px,py);
+    }
+    void FlushCast(){
+        int slot=this.queuedSlot;
+        if(slot<0 || this.me.dash>0){return;}
+        if(this.cd[slot]>0 && this.cd[slot]<=Battle.Buffer){return;}
+        this.queuedSlot=-1;this.CastNow(slot,this.queuedX,this.queuedY);
+    }
+    void CastNow(int slot,double px,double py){
+        Fighter a=this.me;
+        if(!a.Knows(slot) || a.life<=0 || this.cd[slot]>0 || this.result!=0){return;}
+        this.recall=0;this.holding=false;this.cd[slot]=this.duration[slot];
+        if(slot==2){this.CancelDraw(null);this.Halt();}
+        this.Resolve(a,slot,px,py,-1);
+    }
+    int Strike(Fighter a,Fighter b,int amount){
+        if(b.role<2 && a.role>=2 && a.side!=b.side){
+            int bonus=this.SiegeBonus(b);
+            if(bonus>0 && this.crownTime>0 && a.side==this.crownSide){
+                this.crownStrikes++;
+                if(a.role==2 && a!=this.me){this.crownBotStrikes++;}
+            }
+            return amount+amount*bonus/100;
+        }
+        if(a.role!=2 || b.role!=2 || a.life<=0){return amount;}
+        if(a.heroId==7){
+            if(b.slow>0){amount+=10;}
+            if(b.slow<24){b.slow=24;}
+        }
+        if(a.heroId==14 && a.window>0){a.window=0;amount+=40;b.slow=100;}
+        if(a.heroId==12 && a.rapid>0 && a.spell>0){a.spell=Math.Max(0,a.spell-18);}
+        if(a.heroId==12 && a==this.me){if(a.rapid>0){this.cd[0]=Math.Max(0,this.cd[0]-18);}}
+        if(a.heroId==0){
+            if(a.streakTarget!=b || a.window==0){a.stacks=0;}
+            a.streakTarget=b;a.window=150;a.stacks++;
+            if(a.stacks==3){
+                amount+=this.rules.Bonus(a);a.stacks=0;a.window=0;
+                if(a==this.me){this.cd[0]=this.cd[0]>30?this.cd[0]-30:0;}
+                else{a.spell=a.spell>30?a.spell-30:0;}
+            }
+        }
+        if(a.heroId==1 && a.window>0){amount+=this.rules.Bonus(a);a.window=0;}
+        return amount;
+    }
+    void Effects(){
+        for(int i=this.fx.Count-1;i>=0;i--){
+            Ripple e=this.fx[i];
+            if(e.tag==1){
+                if(e.windup>0){
+                    if(e.source.life<=0){this.fx.RemoveAt(i);continue;}
+                    e.windup--;if(e.windup==0){e.pierced=new List<Fighter>();}continue;
+                }
+                double dx=(e.tx-e.x)/e.span;double dy=(e.ty-e.y)/e.span;
+                double x=e.x+dx*(e.span-e.time);double y=e.y+dy*(e.span-e.time);
+                for(int j=0;j<this.units.Count;j++){
+                    Fighter victim=this.units[j];if(victim.life<=0 || victim.side==e.side || this.Locked(victim)){continue;}
+                    if(!e.Sweeps(victim,x,y,dx,dy)){continue;}
+                    bool repeat=false;
+                    for(int k=0;k<e.pierced.Count;k++){if(e.pierced[k]==victim){repeat=true;break;}}
+                    if(repeat){continue;}
+                    e.pierced.Add(victim);if(victim.slow<77){victim.slow=77;}
+                    int power=victim.role<2?e.radius:e.power;
+                    if(e.volley!=null){
+                        if(e.volley.Contains(victim)){power=power*55/100;}
+                        else{
+                            if(e.source.heroId==11 && victim.role==2){power+=victim.cap*5/100;}
+                            e.volley.Add(victim);
+                        }
+                    }
+                    this.Hit(e.source,victim,power);
+                    if(this.result!=0){return;}
+                }
+            }
+            if(e.tag==0){
+                if(e.target.life<=0 || (e.windup>0 && e.source.life<=0) || (e.source.Melee() && (e.source.life<=0 || e.source.dash>0))){this.fx.RemoveAt(i);continue;}
+                if(e.windup>0){
+                    if((e.source.role==2 || e.source.IsCannon()) && e.source.swing>7 && e.source.cast==0 && e.source.dash==0 && this.Spotted(e.side,e.target)){
+                        e.source.Turn(e.target.x-e.source.x,e.target.y-e.source.y);
+                    }
+                    e.windup--;
+                    if(e.windup==0){
+                        if(e.source.role==1?!this.Tracks(e.source,e.target):e.target.Distance(e.source.x,e.source.y)>e.source.reach+45){this.fx.RemoveAt(i);continue;}
+                        e.x=e.source.x;e.y=e.source.y;e.tx=e.target.x;e.ty=e.target.y;
+                        if(e.source.Melee()){e.source.ReleaseCut(this.tick);}
+                        if(e.source.role==1 || e.source.role==4){
+                            Fighter gun=e.source;gun.firedAt=this.tick;e.launch=gun.heading;
+                            if(gun.role==1 && gun.lockOn==e.target && e.target.role==2){gun.heat=Math.Min(3,gun.heat+1);}
+                            if(gun.role==4){gun.staff.ready=false;}
+                            double distance=gun.Distance(this.me.x,this.me.y);
+                            if(distance<390 && this.Sees(0,gun.x,gun.y) && this.Visible(e.target)){
+                                if(gun.role==1){this.mix.At(this.tick,12,"charge",e.target==this.me?35:20,e.target==this.me?105:60,6,gun.x-this.me.x);}
+                                else if(gun.IsCannon()){this.mix.At(this.tick,14,"gun",24,71,8,gun.x-this.me.x);}
+                                else{this.mix.At(this.tick,13,"tide",10,15,9,gun.x-this.me.x);}
+                            }
+                        }
+                        if(e.source.role==2){
+                            string cue=this.mix.names[e.source.style];
+                            if(e.source==this.me){this.mix.Offer(this.tick,0,cue,e.source.style==5?59:49,100,1);}
+                            else if(this.Visible(e.source)){
+                                double d=e.source.Distance(this.me.x,this.me.y);
+                                if(d<375){this.mix.At(this.tick,6,cue,22-(int)(d/21),e.target==this.me?49:25,4,e.source.x-this.me.x);}
+                            }
+                        }
+                    }
+                    continue;
+                }
+                e.tx=e.target.x;e.ty=e.target.y;
+                bool melee=e.source.Melee();
+                if(melee && this.Spotted(e.side,e.target)){e.source.AimEdge(e.target);}
+                if(e.time==1 && (!melee || (e.source.life>0 && e.target.Distance(e.source.x,e.source.y)<e.source.reach+27))){
+                    if(melee && !this.Locked(e.target)){e.source.landed=this.tick;}
+                    this.Hit(e.source,e.target,this.Strike(e.source,e.target,e.power));if(this.result!=0){return;}
+                }
+            }
+            e.time--; if(e.time>0){continue;}
+            this.fx.RemoveAt(i);
+            if(e.tag!=4){continue;}
+            int radius=e.radius;
+            double distance=this.me.Distance(e.x,e.y);
+            if(e.source==this.me || (distance<420 && this.Sees(0,e.x,e.y))){
+                string tone=e.element==1?"blast":(e.element==3?"heal":(e.element==2?"thorn":(e.source.style==3?"cross":"spray")));
+                int gain=e.source==this.me?47:(distance<=radius?35:24-(int)(distance/24));
+                this.mix.At(this.tick,4,tone,gain,e.source==this.me?100:(distance<=radius?90:gain),5,e.x-this.me.x);
+            }
+            Ripple burst=new Ripple(5,e.side,e.x,e.y,0,0,17,radius);
+            burst.element=e.element;burst.vortex=e.vortex;burst.pulse=e.pulse;
+            burst.signature=e.source.role==2?e.source.style+1:0;
+            this.fx.Add(burst);
+            for(int k=0;k<this.units.Count;k++){
+                Fighter b=this.units[k]; if(b.life<=0 || b.Distance(e.x,e.y)>radius){continue;}
+                if(b.side==e.side){
+                    if(e.healing>0 && b.role==2){
+                        this.Restore(e.source,b,e.healing+(e.source.heroId==13 && b.life*2<b.cap?32:0));
+                    }
+                    continue;
+                }
+                if(e.element==2 && b.role>=2 && b.slow<90){b.slow=90;}
+                if(e.vortex){if(b.role<2){continue;}b.slow=100;}
+                int power=e.power;
+                if(e.primary && e.source.style==5 && b.Distance(e.x,e.y)<=SkillPlan.DirectHit){power=power*5/4;}
+                if(b.role==2 && e.source.role==2 && e.source.heroId==2 && !e.vortex){
+                    if(e.primary){b.tideTime=150;b.tideSource=e.source;}
+                    else if(b.tideTime>0 && b.tideSource==e.source){power+=this.rules.Bonus(e.source);b.tideTime=0;}
+                }
+                this.Hit(e.source,b,b.role<2?power/2:power);
+            }
+        }
+    }
+    Fighter Find(Fighter u){
+        if(u.role==1 && this.Tracks(u,u.lockOn)){
+            // A wave arriving late cannot take over a live lock. A marked
+            // diver can draw fire away from a minion before the next shot.
+            Fighter prior=u.lockOn;
+            if(prior.role!=2 || prior.marked==0){
+                for(int j=this.heroStart;j<this.campStart;j++){
+                    Fighter hero=this.units[j];
+                    if(hero.side!=u.side && hero.marked>0 && this.Tracks(u,hero)){return hero;}
+                }
+            }
+            return prior;
+        }
+        Fighter found=null; double score=99999.0;
+        for(int i=0;i<this.units.Count;i++){
+            Fighter v=this.units[i]; if(v.side==u.side || v.life<=0 || this.Locked(v)){continue;}
+            double d=u.Distance(v.x,v.y); if(d>u.reach){continue;}
+            if(v.role==5 && (u.role!=2 || u.hunt!=v.style)){continue;}
+            if(this.Concealed(u.side,v)){continue;}
+            // Structures prioritize the wave. Hero auto attacks favor opponents.
+            if(u.role<2 && v.role>=3){d-=200.0;}
+            if(u.role==1 && v.role==2 && v.marked>0){d-=500.0;}
+            if(u.role==2 && v.role==2){d-=105.0;}
+            if(u.role==2 && u!=this.me && v.role>=3 && v.role!=5){
+                int hp=v.life+v.barrier;
+                if(this.difficulty>0 && u.reload==0){
+                    hp-=this.PendingDamage(u,v);
+                    if(hp<=0){continue;}
+                }
+                if(hp<=this.FarmPower(u,v)){d-=85+(v.Bounty()-19)*2;}
+            }
+            if(u.role>=3 && v.role==0){d-=200.0;}
+            if(u.IsCannon() && v.role==1){d-=175.0;}
+            if(d<score){score=d;found=v;}
+        }
+        return found;
+    }
+    // Only visible enemy champions are eligible, even when targeting via the minimap.
+    void EndOrder(){
+        this.priority=null;this.orderTime=0;
+        for(int i=1;i<this.blueSize;i++){this.Hero(0,i).joining=false;}
+    }
+    public void MarkTarget(double x,double y,bool mini){
+        Fighter marked=null;double nearest=mini?175:76;
+        for(int i=0;i<this.redSize;i++){
+            Fighter foe=this.Hero(1,i);if(foe.life<=0 || !this.Spotted(0,foe)){continue;}
+            double dy=y-foe.y;
+            if(!mini && dy<0){dy+=95;if(dy>0){dy=0;}}
+            double d=foe.Distance(x,foe.y+dy);
+            if(d<nearest){marked=foe;nearest=d;}
+        }
+        this.MarkHero(marked);
+    }
+    public void MarkHero(Fighter marked){
+        if(this.tape!=null){this.tape.Add(this,9,0,0,0,marked);}
+        if(this.blueSize<2){this.Say("本局没有可指挥的队友");return;}
+        if(!this.Selectable(marked) || marked.role!=2 || marked==this.priority){
+            if(this.priority!=null){this.EndOrder();this.Say("已取消集火");}
+            else{this.Say("请指向可见的敌方英雄再按 Z");}
+            return;
+        }
+        this.EndOrder();int count=0;
+        for(int pick=0;pick<2;pick++){
+            Fighter best=null;double dist=1350;
+            for(int i=1;i<this.blueSize;i++){
+                Fighter ally=this.Hero(0,i);
+                if(ally.joining || ally.retreat || ally.life*3<ally.cap || ally.post!=null){continue;}
+                double d=ally.Distance(marked.x,marked.y);
+                if(d<dist){best=ally;dist=d;}
+            }
+            if(best==null){break;}
+            best.joining=true;best.rethink=0;best.hunt=-1;count++;
+        }
+        if(count==0){this.Say("附近没有可响应的队友");return;}
+        this.ping=0;this.signal=-1;this.Support(0).hunt=-1;
+        this.priority=marked;this.orderTime=450;this.sound=3;
+        this.Say("集火"+this.HeroName(marked.heroId)+"  ·  "+Convert.ToString(count)+" 名队友响应");
+    }
+    bool ExposedToTower(Fighter ally,Fighter victim){
+        for(int j=1;j<=3;j++){
+            Fighter tower=this.units[(1-ally.side)*4+j];if(tower.life<=0){continue;}
+            if(tower.Distance(victim.x,victim.y)<=tower.reach+60 && tower.Distance(ally.x,ally.y)<=tower.reach){return true;}
+        }
+        return false;
+    }
+    void UpdateOrder(){
+        if(this.priority==null){return;}
+        this.orderTime--;
+        if(this.priority.life==0 || this.orderTime<=0 || !this.Spotted(0,this.priority)){this.EndOrder();return;}
+        bool active=false;
+        for(int i=1;i<this.blueSize;i++){
+            Fighter ally=this.Hero(0,i);if(!ally.joining){continue;}
+            if(ally.retreat || ally.life*3<ally.cap || ally.post!=null || ally.Distance(this.priority.x,this.priority.y)>1500){ally.joining=false;}
+            else{active=true;}
+        }
+        if(!active){this.EndOrder();}
+    }
+    public void Rally(double x,double y){
+        if(this.tape!=null){this.tape.Add(this,10,0,x,y,null);}
+        if(this.blueSize==1){this.Say("本局没有可集结的队友");return;}
+        Fighter north=this.CampUnit(0);Fighter south=this.CampUnit(1);
+        int k=north.Distance(x,y)<south.Distance(x,y)?0:1;
+        if(this.signal==k && this.ping>0){
+            this.ping=0;this.signal=-1;this.Support(0).hunt=-1;this.Say("集结已取消");return;
+        }
+        if(this.CampUnit(k).life<=0){this.Say("河蟹尚未刷新");return;}
+        this.EndOrder();this.signal=k;this.ping=900;this.sound=3;this.Support(0).hunt=k;
+        this.Say((k==0?"集结上游":"集结下游")+this.CampUnit(k).CampName()+"  ·  队友脱战后支援");
+    }
+    // Wait out an active fight or the normal respawn. The same slot keeps
+    // existing orders, replay indices and the camp's vision anchor intact.
+    void Crown(){
+        if(this.tempo==0 || this.crownSpawn>0 || this.tick<this.SiegeTime()){return;}
+        Fighter c=this.CampUnit(0);
+        if(c.life<c.cap || c.anger>0 || c.cast>0 || c.swing>0){return;}
+        this.crownSpawn=this.tick;c.crowned=true;
+        c.cap=1080+110*(this.blueSize+this.redSize);c.life=c.cap;
+        c.damage=48;c.reach=300;c.spell=0;c.reload=0;
+        this.Say("上游出现潮冠巨钳  ·  击败后带兵攻城额外 +75%  持续 60 秒");
+    }
+    void Camp(Fighter crab){
+        if(crab.life<=0){
+            crab.respawn--;
+            if(crab.respawn==0){
+                if(crab.crowned){crab.crowned=false;crab.cap=570;crab.damage=31;crab.reach=235;}
+                crab.life=crab.cap;crab.reload=0;crab.spell=0;crab.swing=0;crab.cast=0;crab.flash=0;
+                if(crab.style==0){this.Crown();}
+            }
+            return;
+        }
+        if(crab.flash>0){crab.flash--;}if(crab.swing>0){crab.swing--;}if(crab.cast>0){crab.cast--;}
+        if(crab.reload>0){crab.reload--;}if(crab.spell>0){crab.spell--;}
+        if(crab.anger>0){crab.anger--;}
+        Fighter victim=crab.aggressor;
+        if(crab.anger==0 || victim==null || victim.life<=0 || victim.Distance(crab.x,crab.y)>330){
+            crab.aggressor=null;crab.anger=0;crab.Heal(5);return;
+        }
+        crab.Turn(victim.x-crab.x,victim.y-crab.y);
+        if(crab.spell==0){
+            if(crab.crowned){
+                this.Storm(crab,victim.x,victim.y,43,135,112);
+                if(crab.life*2<=crab.cap){this.Storm(crab,crab.x,crab.y,78,115,145);}
+            }else{this.Storm(crab,victim.x,victim.y,43,102,98);}
+            crab.spell=crab.crowned?124:146;crab.cast=43;return;
+        }
+        if(crab.cast>0 || crab.reload>0 || victim.Distance(crab.x,crab.y)>crab.reach){return;}
+        Ripple spit=new Ripple(0,2,crab.x,crab.y,victim.x,victim.y,9,crab.damage);
+        spit.source=crab;spit.target=victim;spit.windup=7;crab.reload=crab.period;crab.swing=15;this.fx.Add(spit);
+    }
+    bool Hunt(Fighter u,int level,double pace){
+        bool called=u.side==0 && this.ping>0 && this.Support(0)==u;
+        bool contest=u.hunt==0 && this.CampUnit(0).crowned;
+        if(!called && !contest && (u.style!=2 || level==0)){return false;}
+        bool finish=false;
+        if(u.hunt>=0){
+            Fighter prey=this.CampUnit(u.hunt);
+            finish=this.Sees(u.side,prey.x,prey.y) && prey.life<210;
+        }
+        if(u.life*100<u.cap*(finish?31:(u.hunt>=0?39:54)) || u.post!=null){u.hunt=-1;return false;}
+        if(called){u.hunt=this.signal;}
+        if(!called && u.hunt<0 && this.tick>=960 && this.tick%25==0 && u.life*3>=u.cap*2){
+            double near=level==2?1420.0:1060.0;
+            for(int k=0;k<2;k++){
+                Fighter c=this.CampUnit(k);
+                double dist=u.Distance(c.x,c.y);
+                if(!c.crowned && c.life>0 && dist<near){
+                    u.hunt=k;near=dist;
+                }
+            }
+        }
+        if(u.hunt<0){return false;}
+        Fighter crab=this.CampUnit(u.hunt);
+        if(crab.life<=0){u.hunt=-1;return false;}
+        for(int i=this.heroStart;i<this.campStart;i++){
+            Fighter threat=this.units[i];
+            if(threat.side!=u.side && threat.life>0 && u.Distance(threat.x,threat.y)<u.reach && !this.Concealed(u.side,threat)){return false;}
+        }
+        if(crab.Distance(u.x,u.y)<=u.reach){return false;}
+        this.valley.Travel(u,crab.x,crab.y,pace);return true;
+    }
+    void March(Fighter u,double pace){
+        int s=u.side;int lane=u.lane;int enemy=(1-s)*4;
+        Fighter tower=this.units[enemy+1+lane];
+        if(tower.life<=0){
+            Fighter dest=this.units[enemy];
+            double near=10000;
+            for(int i=1;i<=3;i++){
+                Fighter fort=this.units[enemy+i];if(fort.life<=0){continue;}
+                double dist=u.Distance(fort.x,fort.y);if(dist<near){near=dist;dest=fort;}
+            }
+            this.valley.LaneTravel(u,dest.x,dest.y,pace,this);return;
+        }
+        int mark=s==0?u.marker:16-u.marker;
+        double x=this.valley.X(lane,mark);double y=this.valley.Y(lane,mark);
+        if(u.marker<12){
+            double offset=u.role==2?(double)u.flank:(u.role==3?(u.style==1?38.0:-38.0):0.0);
+            double dx=this.valley.X(lane,mark+1)-this.valley.X(lane,mark-1);
+            double dy=this.valley.Y(lane,mark+1)-this.valley.Y(lane,mark-1);
+            double len=Math.Sqrt(dx*dx+dy*dy);x-=dy*offset/len;y+=dx*offset/len;
+            if(u.Distance(x,y)<64.0){u.marker++;}
+        }
+        this.valley.LaneTravel(u,x,y,pace,this);
+    }
+    // Bots see telegraphed casts only after their reaction delay.
+    public void BotCast(Fighter u,int slot,double px,double py,int level){
+        if(!u.Ready(slot) || u.life<=0 || this.result!=0){return;}
+        int delay=this.rules.Cool(u.style,slot);
+        if(slot==0){u.spell=delay+(level==0?145:0);}
+        if(slot==1){u.shieldCD=delay;}
+        if(slot==2){u.escape=delay;}
+        if(slot==3){u.ultimateCD=delay;}
+        this.Resolve(u,slot,px,py,level);
+    }
+    bool Combo(Fighter u,Fighter v,int level,double d){
+        if(u.cast>0 || v.life<=0 || level==0){return false;}
+        int style=u.style;
+        if(style==5 && u.Ready(1) && d<=u.reach && u.reload>12){this.BotCast(u,1,u.x,u.y,level);}
+        if(v.ward>18 && v.life>u.damage && !u.joining){return false;}
+        bool primary=u.spell==0 && d<=this.rules.Range(style,0);
+        bool ultimate=u.Ready(3) && style!=6 && d<=this.rules.Range(style,3);
+        if(!primary && !ultimate){return false;}
+        if(ultimate){
+            int count=this.brain.Aim(this,u,v,3,level);
+            int burst=this.rules.R(u)*(style==5 || style==2?2:1);
+            bool finish=v.life+v.barrier<=burst+u.damage*2;
+            bool setup=v.slow>15 || (v.tideTime>0 && v.tideSource==u) || v.swing>7 || v.cast>=6;
+            // Use a ready ultimate first when it has a clear tactical payoff.
+            // This covers multi-target hits, finishes, telegraphed casts and
+            // explicit team focus without turning every duel into an R dump.
+            if(count>=2 || finish || setup || u.joining || (style==5 && !primary && v.life*5<v.cap*4)){
+                this.BotCast(u,3,this.brain.aimX,this.brain.aimY,level);return true;
+            }
+        }
+        if(primary && style!=5){
+            this.brain.Aim(this,u,v,0,level);
+            this.BotCast(u,0,this.brain.aimX,this.brain.aimY,level);return true;
+        }
+        if(primary){this.brain.Aim(this,u,v,0,level);this.BotCast(u,0,this.brain.aimX,this.brain.aimY,level);return true;}
+        return false;
+    }
+    bool Protect(Fighter u,Fighter diver,int level,double distance,double pace){
+        Fighter ally=u.rescue;
+        // A dash takes eight ticks. Against a lethal dive, get a ready shield in
+        // range before starting a longer offensive windup.
+        int cover=this.rules.Range(u.style,1);
+        bool rush=ally.life*3<=ally.cap && ally.ward==0 && u.Knows(1) && u.shieldCD<=8 && cover>0;
+        if(u.joining && (!rush || this.priority!=diver)){return false;}
+        u.plan=10;
+        if(!rush && this.Combo(u,diver,level,distance)){return true;}
+        // Aim between the two heroes and check the actual clipped landing point.
+        double gap=u.Distance(ally.x,ally.y);
+        if(u.reach<160 && u.Ready(2) && u.cast==0 && distance>u.reach+20 && gap>cover && u.threats<=u.friends){
+            double x=(ally.x+diver.x)*0.5;double y=(ally.y+diver.y)*0.5;
+            this.plan.Solve(this,u,2,x,y);
+            double tx=this.plan.x[0];double ty=this.plan.y[0];
+            if(!this.plan.blocked && !this.brain.Unsafe(this,u,tx,ty) && diver.Distance(tx,ty)<=u.reach && (cover==0 || ally.Distance(tx,ty)<=cover)){
+                this.BotCast(u,2,tx,ty,level);return true;
+            }
+        }
+        if(rush && this.Combo(u,diver,level,distance)){return true;}
+        if(gap>210){u.plan=6;this.valley.Travel(u,ally.x,ally.y,pace);}
+        else{this.valley.Travel(u,diver.x,diver.y,pace);}
+        return true;
+    }
+    bool Decide(Fighter u,double pace){
+        int level=u.side==0 && this.difficulty>0?1:this.difficulty;
+        Fighter home=this.units[u.side*4];u.plan=0;u.siegeTarget=null;u.pushFort=null;
+        if(level>0){this.brain.Assess(this,u,level);}
+        // Decide before instant heals. A defensive cast must not turn a retreat into a chase.
+        Fighter close=null;
+        if(level>0 && (u.retreat || u.life*100<u.cap*30)){close=this.brain.ThreatOf(this,u);}
+        int threshold=13+level*5;
+        if(close!=null && u.ward==0 && (u.threats>u.friends || u.slow>0 || u.life+u.barrier<=close.damage*2)){
+            threshold+=level==2?7:8;
+        }
+        if(u.life<u.cap*threshold/100){u.retreat=true;}
+        if(u.life>=u.cap*9/10){u.retreat=false;}
+        if(u.retreat){u.joining=false;u.rescue=null;u.hunt=-1;u.post=null;u.marker=1;}
+        Fighter diver=null;
+        if(u.rescue!=null && u.rescue.life>0){diver=this.brain.ThreatOf(this,u.rescue);}
+        if(diver!=null){u.intent=diver;}
+        // An earlier actor can have left vision since the team assignment.
+        if(u.post!=null && !this.brain.ActivePost(this,u.post)){u.post=null;u.rotating=false;}
+        this.UseBotRelics(u,level);
+        Fighter foe=u.retreat && close!=null?close:u.intent;
+        double distance=foe==null?9999.0:u.Distance(foe.x,foe.y);
+        if(u.style!=5 && (u.Ready(1) || (u.style==6 && u.Ready(3)))){
+            Fighter ally=this.brain.Patient(this,u,this.rules.Range(u.style,1));
+            if(u.style==6 && level>0 && !u.retreat && ally!=null && u.Ready(3) && ally.life*2<ally.cap && (distance>88 || ally!=u) && (distance<365 || this.brain.ThreatOf(this,ally)!=null)){
+                this.BotCast(u,3,ally.x,ally.y,level);u.plan=10;
+            }
+            if(u.Ready(1) && (level>0 || u.style==6) && (u.style==1?this.brain.Brace(this,u,foe,ally,distance):ally!=null)){
+                this.BotCast(u,1,u.x,u.y,level);u.plan=10;
+            }
+        }
+        if(level>0){
+            for(int i=0;i<this.fx.Count;i++){
+                if(this.brain.Sidestep(this,u,this.fx[i],pace,level)){return true;}
+            }
+        }
+        if(u.retreat && foe!=null && distance<125 && level>0 && this.brain.Withdraw(this,u,foe,level)){return true;}
+        if(u.retreat){u.plan=4;this.valley.Travel(u,home.x,home.y,pace);return true;}
+        if(level>0){
+            for(int j=1;j<=3;j++){
+                Fighter tower=this.units[(1-u.side)*4+j];
+                if(tower.lockOn!=u || tower.life<=0 || tower.Distance(u.x,u.y)>tower.reach){continue;}
+                if(distance>300 && this.brain.CanDive(this,tower,u,distance)){continue;}
+                u.joining=false;u.plan=u.marked>0?4:8;
+                this.brain.LeaveRange(this,u,tower,pace);return true;
+            }
+        }
+        Fighter core=this.units[(1-u.side)*4];
+        // Take a short opening before chasing defenders. Only walk closer
+        // under live wave cover. Recheck every step, including during reload.
+        if(level>0 && this.tempo>0 && this.crownKill>0 && this.crownTime==0 && u.post==null && !u.joining &&
+            u.rescue==null && !(u.side==0 && this.ping>0 && this.Support(0)==u)){
+            double gap=u.Distance(core.x,core.y);
+            if(gap<430 && !this.Locked(core) &&
+                ((gap<=u.reach && core.life<=u.damage*2) || this.SiegeBonus(core)>0)){
+                u.pushFort=core;
+                if(gap<=u.reach){u.plan=14;u.siegeTarget=core;return false;}
+                u.plan=15;this.valley.Travel(u,core.x,core.y,pace);return true;
+            }
+        }
+        if(level>0){
+            Fighter goal=this.brain.Push(this,u);
+            if(goal!=null){
+                double gap=u.Distance(goal.x,goal.y);
+                Fighter front=this.brain.Escort(this,u.side,goal);
+                if(front!=null && distance>300){
+                    u.plan=16;u.pushFort=goal;
+                    Fighter blocker=this.brain.Intercept(this,u,front);
+                    if(blocker!=null){
+                        if(u.Distance(blocker.x,blocker.y)<=u.reach){u.siegeTarget=blocker;return false;}
+                        this.valley.Travel(u,blocker.x,blocker.y,pace);return true;
+                    }
+                    // Stay close enough to clear the next group, without
+                    // racing past the wave to draw the tower's first shot.
+                    if(u.Distance(front.x,front.y)>120){this.valley.Travel(u,front.x,front.y,pace);}
+                    else if(gap>front.Distance(goal.x,goal.y)-60){this.valley.Travel(u,goal.x,goal.y,pace);}
+                    return true;
+                }
+                if(gap<=u.reach){
+                    u.plan=goal.role==0?14:13;u.pushFort=goal;u.siegeTarget=goal;return false;
+                }
+                if(distance>300 || gap<370 || (goal.role==0 && gap<600)){
+                    u.plan=15;u.pushFort=goal;this.valley.Travel(u,goal.x,goal.y,pace);return true;
+                }
+            }
+        }
+        // A friendly wave cannot tank a tower once we hit its defender.
+        if(level>0 && (u.marked>0 || (foe!=null && distance<=u.reach && (foe.ward>0 || foe.life+foe.barrier>u.damage*2)))){
+            for(int j=1;j<=3;j++){
+                Fighter t=this.units[(1-u.side)*4+j];double d=u.Distance(t.x,t.y);
+                if(t.life<=0 || d>t.reach || (u.marked==0 && t.Distance(foe.x,foe.y)>t.reach+60)){continue;}
+                u.joining=false;u.plan=4;
+                this.brain.LeaveRange(this,u,t,pace);
+                return true;
+            }
+        }
+        Fighter pressure=null;
+        // An explicit focus order gets its opening cast before a healthy
+        // backliner considers spending E on a different attacker.
+        bool opener=u.joining && u.life*4>=u.cap*3 && u.cast==0 && this.orderTime>=438 &&
+            ((u.spell==0 && distance<=this.rules.Range(u.style,0)) || (u.reload==0 && distance<=u.reach) ||
+             (u.style!=6 && u.Ready(3) && distance<=this.rules.Range(u.style,3)));
+        if(level>0 && foe!=null && !opener && u.reach>=160 && u.Ready(2) && diver==null && this.TeamHeroes(1-u.side)>1){
+            pressure=this.brain.Diver(this,u);
+            if(pressure!=null){
+                if(distance<=u.reach && foe.life+foe.barrier<=u.damage && foe.ward==0 && u.reload==0 && u.cast==0){
+                    u.plan=u.joining?9:1;return false;
+                }
+                if(this.brain.Reposition(this,u,foe,pressure,level)){return true;}
+            }
+        }
+        if(level>0 && foe!=null && distance<310 && !u.joining){
+            bool outnumbered=u.threats>=u.friends+2 || (u.threats>u.friends && u.life*4<u.cap*3);
+            if(outnumbered && foe.life>u.damage*2 && home.Distance(u.x,u.y)>360){
+                Fighter refuge=home;double near=home.Distance(u.x,u.y);
+                for(int k=1;k<=3;k++){
+                    Fighter own=this.units[u.side*4+k];double d=u.Distance(own.x,own.y);
+                    if(own.life>0 && d<near){near=d;refuge=own;}
+                }
+                if(near>120){u.plan=4;this.valley.Travel(u,refuge.x,refuge.y,pace);return true;}
+            }
+        }
+        if(u.post!=null){
+            Fighter intruder=u.post.intruder;
+            if(distance>300 && !this.brain.Unsafe(this,u,intruder.x,intruder.y)){
+                u.plan=5;
+                if(u.Distance(intruder.x,intruder.y)<=u.reach){return false;}
+                if(!u.rotating && u.post.role==1 && u.post.lane!=u.lane && u.Distance(u.post.x,u.post.y)>355){
+                    this.assists++;u.rotating=true;
+                }
+                this.valley.Travel(u,intruder.x,intruder.y,pace);return true;
+            }
+        }
+        if(diver!=null && diver.life>0 && distance>u.reach && u.post==null && this.Protect(u,diver,level,distance,pace)){return true;}
+        if(u.joining && this.priority!=null && this.priority.life>0 && this.Spotted(0,this.priority)){
+            if(this.ExposedToTower(u,this.priority)){u.joining=false;}
+            else{
+                u.plan=9;double gap=u.Distance(this.priority.x,this.priority.y);
+                if((gap<=u.reach || u.reach>=160 || gap<=this.rules.Range(u.style,0)) && this.Combo(u,this.priority,level,gap)){return true;}
+                if(gap<=u.reach){return level>0 && this.brain.Strafe(this,u,this.priority,pace);}
+                // Do not take the last step into tower range just to follow Z.
+                if(level>0 && this.brain.Unsafe(this,u,u.x,u.y) && this.brain.Unsafe(this,u,this.priority.x,this.priority.y)){
+                    u.joining=false;u.plan=8;return true;
+                }
+                this.valley.Travel(u,this.priority.x,this.priority.y,pace);return true;
+            }
+        }
+        if(level>0 && u.post==null && u.Distance(core.x,core.y)<=u.reach && this.SiegeBonus(core)>0){
+            u.plan=14;u.siegeTarget=core;return false;
+        }
+        if((foe==null || this.ping>0 && u.side==0) && this.Hunt(u,level,pace)){u.plan=7;return true;}
+        if(level>0){
+            for(int j=1;j<=3;j++){
+                Fighter tower=this.units[(1-u.side)*4+j];
+                double gap=u.Distance(tower.x,tower.y);
+                if(tower.life<=0){continue;}
+                bool pinned=foe!=null && foe.reach>u.reach && distance<=foe.reach+24 && tower.Distance(foe.x,foe.y)<=tower.reach;
+                if(gap>tower.reach+12 && !pinned){continue;}
+                if(this.brain.CanDive(this,tower,u,distance) || (u.marked==0 && tower.lockOn!=u && this.brain.WaveCover(this,tower))){
+                    if(gap<=u.reach && distance>300){
+                        u.plan=13;u.siegeTarget=tower;return false;
+                    }
+                    continue;
+                }
+                u.plan=8;
+                if(gap<tower.reach+6){
+                    this.brain.LeaveRange(this,u,tower,pace);
+                    return true;
+                }
+                // Retaliate from outside, without chasing the defender back in.
+                if(foe!=null && (distance<=u.reach || pinned)){
+                    if(distance<=u.reach && u.reload==0 && u.cast==0){u.plan=1;return false;}
+                    if(this.Combo(u,foe,level,distance)){u.plan=1;return true;}
+                    if(distance<=u.reach){return true;}
+                    if(pinned){
+                        if(distance<foe.reach+12){u.plan=2;this.brain.LeaveRange(this,u,tower,pace);}
+                        return true;
+                    }
+                }
+                Fighter blocker=this.brain.Blocker(this,u,tower);
+                if(blocker==null){return true;}
+                if(u.Distance(blocker.x,blocker.y)<=u.reach){u.siegeTarget=blocker;return false;}
+                this.valley.Travel(u,blocker.x,blocker.y,pace);return true;
+            }
+        }
+        if(foe!=null && level>0){
+            bool protectedEnemy=this.brain.Unsafe(this,u,foe.x,foe.y);
+            bool towerRisk=this.brain.Unsafe(this,u,u.x,u.y);
+            bool finish=foe.life+foe.barrier<=u.damage*2 && foe.ward==0;
+            if(pressure==null && (u.style==5 || u.style==6 || (u.style==0 && level==2)) && distance>1 && distance<88 && u.Ready(2)){
+                double reach=this.rules.Range(u.style,2);
+                double tx=u.x+(u.x-foe.x)*reach/distance;double ty=u.y+(u.y-foe.y)*reach/distance;
+                if(this.valley.Open(tx,ty) && !this.brain.Unsafe(this,u,tx,ty)){
+                    this.BotCast(u,2,tx,ty,level);u.plan=2;return true;
+                }
+            }
+            if(!towerRisk || finish){
+                if(this.Combo(u,foe,level,distance)){u.plan=u.joining?9:(diver!=null?10:1);return true;}
+            }
+            if(!protectedEnemy && (u.style==1 || u.style==3 || u.style==4) && u.Ready(2) && distance>u.reach+20 && distance<=this.rules.Range(u.style,2)+u.reach-12 && u.threats<=u.friends){
+                if(this.brain.Engage(this,u,foe,distance,level)){return true;}
+            }
+            if(!protectedEnemy && distance>u.reach && (distance<228 || finish || level==2 || u.joining)){
+                u.plan=u.joining?9:11;this.valley.Travel(u,foe.x,foe.y,pace);return true;
+            }
+            if(distance<=u.reach && !towerRisk){
+                if(!finish && this.TeamHeroes(u.side)>1 && this.brain.Strafe(this,u,foe,pace)){u.plan=2;return true;}
+                if(u.reach>=160 && u.reload>8 && distance<u.reach*0.72 && distance>1 && !finish){
+                    double tx=u.x+(u.x-foe.x)*38/distance;double ty=u.y+(u.y-foe.y)*38/distance;
+                    if(this.valley.Open(tx,ty) && !this.brain.Unsafe(this,u,tx,ty)){
+                        this.valley.Travel(u,tx,ty,pace);u.plan=2;return true;
+                    }
+                }
+                u.plan=u.joining?9:(diver!=null?10:1);
+            }
+        }
+        return false;
+    }
+    void Act(Fighter u){
+        if(u.role==5){this.Camp(u);return;}
+        if(u.role==2){
+            for(int i=0;i<3;i++){if(u.relicCD[i]>0){u.relicCD[i]--;}}
+            if(u.window>0){u.window--;if(u.window==0){u.stacks=0;}}
+            if(u.bracing>0){u.bracing--;}if(u.tideTime>0){u.tideTime--;}
+            if(u.escape>0){u.escape--;}if(u.shieldCD>0){u.shieldCD--;}
+            if(u.spell>0){u.spell--;}
+            if(u.rapid>0){u.rapid--;}if(u.ultimateCD>0){u.ultimateCD--;}
+            if(u.empowered>0){u.empowered--;}
+            if(u.barrierTime>0){u.barrierTime--;if(u.barrierTime==0){u.barrier=0;}}
+        }
+        if(u.exposed>0){u.exposed--;}
+        if(u.marked>0){u.marked--;}
+        if(u.shotCD>0){u.shotCD--;}
+        if(u.life<=0){
+            if(u.role==1 && this.tick-u.brokenAt==30 && this.me.Distance(u.x,u.y)<520 && this.Sees(0,u.x,u.y)){
+                this.mix.At(this.tick,12,"crush",49,108,8,u.x-this.me.x);
+            }
+            u.dash=0;u.hunt=-1;u.haste=0;
+            if(u.role==2 && this.tick-u.fall.pose.tick==u.fall.impact && u.fall.Show(this,u) && u.Distance(this.me.x,this.me.y)<390){
+                this.mix.At(this.tick,6,"land",u==this.me?32:19,64,6,u.x-this.me.x);
+            }
+            if(u.role==2 && u.respawn>0){u.respawn--;if(u.respawn==0){
+                Fighter spawn=this.units[u.side*4]; u.life=u.cap;u.x=spawn.x+(1-2*u.side)*90;u.y=spawn.y-(1-2*u.side)*90;u.marker=1;u.goal=-1;u.post=null;u.retreat=false;u.slow=0;u.ward=65;
+                u.returned=this.tick;u.swing=0;u.cast=0;u.walk=0;u.flash=0;u.gait=0;u.SavePose();
+                if(u==this.me){this.mix.Offer(this.tick,8,"heal",34,100,6);}
+            }} return;
+        }
+        if(u.swing>0){u.swing--;}if(u.cast>0){u.cast--;}if(u.walk>0){u.walk--;}
+        if(u.reload>0){u.reload--;} if(u.flash>0){u.flash--;} if(u.ward>0){u.ward--;}
+        double pace=u.speed;if(u.haste>0){pace*=1.45;u.haste--;} if(u.slow>0){pace*=0.52;u.slow--;}
+        if(u.role==2){
+            if(u.dash>0){
+                // Accelerate, then brake to the clipped endpoint. Right clicks still queue.
+                int step=8-u.dash;double prev=this.dashCurve[step];
+                double advance=(this.dashCurve[step+1]-prev)/(1-prev);
+                u.x+=(u.landingX-u.x)*advance;u.y+=(u.landingY-u.y)*advance;
+                u.dash--;u.walk=0;
+                if(u==this.me && u.dash==0){this.mix.Offer(this.tick,5,"land",24,80,5);}
+                if(u==this.me && u.dash==0 && this.queuedSlot>=0){
+                    this.FlushCast();
+                }
+                return;
+            }
+            // The follow-through stays visible. A ground order can move during it.
+            int lockUntil=(u==this.me && this.moving)?10:6;
+            if(u.cast>=lockUntil || u.swing>7){return;}
+            Fighter home=this.units[u.side*4];
+            if(u.Distance(home.x,home.y)<165.0 && this.tick%5==0){u.Heal(18);}
+            if(u!=this.me && this.Decide(u,pace)){return;}
+        }
+        Fighter target=u.siegeTarget;u.siegeTarget=null;
+        if(u==this.me){
+            if(this.recall>0){this.recall--; if(this.recall==0){u.x=this.units[0].x+86;u.y=this.units[0].y-86;u.goal=-1;u.Heal(155);}return;}
+            if(this.holding){return;}
+            if(this.focus!=null){
+                if(!this.Selectable(this.focus)){this.Halt();return;}
+                else {this.aimX=this.focus.x;this.aimY=this.focus.y;if(u.Distance(this.aimX,this.aimY)<=u.reach){target=this.focus;}}
+            }
+            if(this.attackMove){
+                if(!this.Selectable(this.preferred)){this.preferred=null;}
+                if(u.reload==0 && u.cast==0){target=this.AttackPick(this.cursorX,this.cursorY,this.preferred);}
+            }
+            if(this.moving && target==null){
+                this.valley.Travel(u,this.aimX,this.aimY,pace);
+                if(this.focus==null && u.Distance(this.aimX,this.aimY)<1.0){
+                    this.moving=false;this.attackMove=false;this.preferred=null;
+                }
+                return;
+            }
+        }
+        if(u==this.me && target==null && this.Concealed(1,u)){return;}
+        if(u.joining && this.priority!=null && this.priority.life>0 && this.Spotted(0,this.priority) && u.Distance(this.priority.x,this.priority.y)<=u.reach){target=this.priority;}
+        if(target==null && u.intent!=null && u.intent.life>0 && u.Distance(u.intent.x,u.intent.y)<=u.reach && !this.Concealed(u.side,u.intent)){target=u.intent;}
+        if(u.role==1 && u.reload>0){return;}
+        if(target==null){target=this.Find(u);}
+        if(target==null){if(u!=this.me && u.role>=2){this.March(u,pace);}return;}
+        if(u.role==2 && u!=this.me && target.role==2 && u.plan==0){u.plan=1;}
+        if(u.role==2 && u!=this.me && u.Ready(0) && target.role>=2 && u.cast==0){
+            int level=u.side==0 && this.difficulty>0?1:this.difficulty;
+            if(target.role!=2 || level==0){
+                if(u.Distance(target.x,target.y)<=this.rules.Range(u.style,0) && (target.role==2 || u.intent==null || level==0)){
+                    this.BotCast(u,0,target.x,target.y,level);return;
+                }
+            }
+        }
+        if(u.reload>0 || u.cast>0){return;}
+        u.reload=u.period;
+        if(u.role==2){u.exposed=65;}
+        if(u.rapid>0){u.reload=u.reload/2;}
+        if(u==this.me){this.attackInterval=u.reload;}
+        u.Turn(target.x-u.x,target.y-u.y);
+        int draw=u.DrawTime(u.reload);
+        if(u.Melee()){u.PrepareCut(target,this.tick);}
+        if(u.role==2){u.drawTicks=draw;}
+        u.swing=u.role==2 || u.IsCannon()?7+draw:13;
+        int flight=u.FlightTime(target);
+        Ripple shot=new Ripple(0,u.side,u.x,u.y,target.x,target.y,flight,u.damage);
+        if(u.role==1){
+            this.LockTower(u,target);shot.power=u.TowerPower(target);
+        }
+        if(u.IsCannon() && target.role<2){shot.power+=14;}
+        if(u.empowered>0){shot.power+=20;shot.fiery=true;}
+        shot.source=u;shot.target=target;shot.windup=draw;shot.windupSpan=draw;this.fx.Add(shot);
+    }
+    // Yield to a hero on the move. Count each pair only once and never displace the player.
+    void Space(){
+        for(int i=this.heroStart;i<this.units.Count;i++){
+            Fighter a=this.units[i];if(a.life<=0 || a.dash>0 || a.role==5){continue;}
+            for(int j=i+1;j<this.units.Count;j++){
+                Fighter b=this.units[j];if(b.life<=0 || b.role==5){continue;}
+                double dx=b.x-a.x;double dy=b.y-a.y;
+                double gap=a.BodyRadius()+b.BodyRadius();
+                if(dx*dx+dy*dy>=gap*gap){continue;}
+                double d=Math.Sqrt(dx*dx+dy*dy);
+                if(d<0.01){dx=1;dy=0;d=1;}
+                double push=Math.Min(2.4,(gap-d)*0.38)/d;dx*=push;dy*=push;
+                if(a!=this.me && (a.role==b.role || (a.role>=3 && b.role>=3)) && this.valley.Open(a.x-dx,a.y-dy)){
+                    a.x-=dx;a.y-=dy;
+                }
+                if(this.valley.Open(b.x+dx,b.y+dy)){b.x+=dx;b.y+=dy;}
+            }
+        }
+    }
+    public void Step(){
+        if(this.result!=0){return;}
+        for(int j=this.heroStart;j<this.campStart;j++){
+            Fighter hero=this.units[j];if(hero.potionCD>0){hero.potionCD--;}
+        }
+        if(this.beacon>0){this.beacon--;}if(this.scouting>0){this.scouting--;}
+        this.tick++; if(this.tick%this.WavePeriod()==0){this.Wave();}
+        if(this.crownTime>0){this.crownTime--;}
+        for(int k=0;k<2;k++){if(this.lookout[k]>0){this.lookout[k]--;}}
+        if(this.ping>0){this.ping--;if(this.ping==0){this.signal=-1;this.Support(0).hunt=-1;}}
+        for(int s=0;s<2;s++){
+            if(this.fury[s]>0){this.fury[s]--;}
+            if(this.regen[s]>0){
+                this.regen[s]--;
+                if(this.regen[s]%50==0){for(int i=this.heroStart;i<this.campStart;i++){if(this.units[i].side==s && this.units[i].life>0){this.units[i].Heal(11);}}}
+            }
+        }
+        if(this.tick%50==0){
+            int pay=this.tempo==0?3:(this.tempo==1?1:(this.tick%250<150?1:0));
+            this.gold+=pay;
+            for(int i=this.heroStart+1;i<this.campStart;i++){
+                Fighter bot=this.units[i];bot.purse+=pay;
+                int level=bot.side==0?1:this.difficulty;
+                if(level==0 || (level==1 && this.tick%500!=0)){continue;}
+                this.ShopBot(bot);
+            }
+            // High tide erodes exposed cores. The rate scales with fort health.
+            if(this.tick>=this.TideTime()){
+                this.Hit(this.units[4],this.units[0],this.CoreErosion());
+                if(this.result==0){this.Hit(this.units[0],this.units[4],this.CoreErosion());}
+                if(this.result!=0){return;}
+            }
+        }
+        // Over time siege waves force a decision even when both lines stall.
+        if(this.tick>=this.TowerTime() && this.tick%50==0){
+            for(int idx=0;idx<8;idx++){Fighter tower=this.units[idx];if(tower.role==1 && tower.life>0){this.Hit(this.units[(1-tower.side)*4],tower,23*this.season);}}
+        }
+        for(int j=this.heroStart;j<this.campStart;j++){
+            Fighter f=this.units[j];
+            if(f.level<10 && this.Experience(f)>=f.level*1050){
+                this.rules.Grow(f);
+                if(f==this.me){this.rank=f.level;
+                    string msg="升级！攻击与生命提升";
+                    if(!this.practice){
+                        if(f.level==2){msg="升至 2 级，选择第二个基础技能";}
+                        if(f.level==3){msg="基础技能全部解锁";}
+                        if(f.level==6){msg="升至 6 级，大招 R 已解锁";}
+                    }
+                    this.Say(msg);this.sound=3;}
+            }
+        }
+        if(this.notice>0){this.notice--;}
+        for(int k=0;k<4;k++){if(this.cd[k]>0){this.cd[k]--;}}
+        if(this.pearl>0){this.pearl--;}
+        else if(this.me.life>0 && this.me.Distance(2400,2272)<73.0){
+            this.me.Heal(155);this.pearl=850;this.gold+=28;this.sound=3;this.Say("拾取潮珠  +155 生命  +28 金");
+        }
+        this.Effects();
+        this.FlushCast();
+        this.Crown();
+        if(this.difficulty>0){
+            for(int side=0;side<2;side++){
+                this.brain.Defense(this,side);
+                this.brain.AssignRescue(this,side);
+                this.brain.Advance(this,side);
+                this.brain.Contest(this,side);
+            }
+        }
+        this.UpdateOrder();
+        for(int i=0;i<this.units.Count && this.result==0;i++){Fighter actor=this.units[i];double oldX=actor.x;double oldY=actor.y;
+            if(actor.role>=2){actor.SavePose();}
+            this.Act(actor);if(actor.role>=2){actor.Animate();}
+            if(actor.role==2){
+                actor.vx=actor.x-oldX;actor.vy=actor.y-oldY;
+                if(actor.Distance(oldX,oldY)>5){actor.vx=0;actor.vy=0;}
+            }}
+        for(int i=this.units.Count-1;i>=this.troopStart;i--){if(this.units[i].life<=0){this.units.RemoveAt(i);}}
+        this.Space();
+        for(int i=1;i<8;i++){
+            Fighter fort=this.units[i];
+            if(fort.role==1 && fort.lockOn!=null && !this.Tracks(fort,fort.lockOn)){fort.TrackTarget(null);}
+        }
+        Ripple danger=this.Danger();
+        if(danger!=null){this.mix.Warn(this.tick,danger,danger.Deadline(this.me));}
+        for(int i=this.heroStart;i<this.campStart;i++){
+            Fighter hero=this.units[i];hero.motion.Record(hero,this.tick,this.Visible(hero));
+            if(hero==this.me && hero.motion.planted==this.tick){this.mix.Offer(this.tick,5,"step",hero.haste>0?13:9,10,4);}
+        }
+    }
+}
+
+

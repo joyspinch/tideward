@@ -1,0 +1,1243 @@
+using System;
+
+public class CombatChecks {
+    static int errors;
+    static void Verify(bool ok,string label){
+        if(!ok){Console.WriteLine("FAILED: "+label);CombatChecks.errors++;}
+    }
+    static Battle Duel(int a,int b,int dist){
+        Battle g=new Battle(a,1,1,b);g.OpenSkills();g.pearl=900;
+        g.me.x=2400;g.me.y=2272;g.me.reload=500;
+        Fighter bot=g.Hero(1,0);bot.x=2400+dist;bot.y=2272;bot.cast=500;
+        return g;
+    }
+    static void Run(Battle g,int frames){for(int t=0;t<frames;t++){g.Step();}}
+    static void TelegraphChecks(){
+        Battle g=CombatChecks.Duel(1,0,200);g.Stop();Fighter enemy=g.Hero(1,0);
+        g.BotCast(enemy,0,2599,2272,2);enemy.cast=500;Ripple arrow=g.fx[0];
+        int eta=arrow.Deadline(g.me);
+        CombatChecks.Verify(arrow.tx<2400 && eta>17 && eta<=31 && g.Danger()==arrow,"short aim still travels full distance");
+        CombatChecks.Verify(arrow.Deadline(enemy)==0,"friendly lance");
+        g.me.y+=30;CombatChecks.Verify(arrow.Deadline(g.me)>0,"exact lateral edge");
+        g.me.y+=0.01;CombatChecks.Verify(g.Danger()==null,"outside lateral edge");
+        g.me.y=2272;g.me.x=2630;CombatChecks.Verify(arrow.Deadline(g.me)==18,"round origin");
+        g.me.x=arrow.tx-30;CombatChecks.Verify(arrow.Deadline(g.me)==31,"round destination");
+        g.me.x-=0.01;CombatChecks.Verify(g.Danger()==null,"past end cap");
+        g.me.x=2400;enemy.life=0;CombatChecks.Verify(g.Danger()==null,"dead before launch");enemy.life=enemy.cap;
+        g.Storm(enemy,2400,2272,eta+1,5,80);CombatChecks.Verify(g.Danger()==arrow,"arrow before area");
+        Ripple late=g.fx[1];g.Storm(enemy,2400,2272,2,5,80);CombatChecks.Verify(g.Danger()==g.fx[2],"area before arrow");
+        CombatChecks.Run(g,eta-1);int hp=g.me.life;
+        CombatChecks.Verify(arrow.warned && !late.warned && arrow.Deadline(g.me)==1 && arrow.pierced.Count==0,"one alert, one step before contact");
+        g.Step();CombatChecks.Verify(arrow.pierced.Contains(g.me) && g.me.life<hp && arrow.Deadline(g.me)==0 && g.Danger()==late,"contact tick and no repeat warning");
+        Battle garden=CombatChecks.Duel(0,6,130);Fighter healer=garden.Hero(1,0);
+        garden.BotCast(healer,3,2400,2272,2);healer.cast=500;
+        Ripple pulse=garden.Danger();CombatChecks.Verify(garden.fx[1].Deadline(garden.me)==0 && pulse!=null && pulse.pulse==1,"hide inactive garden pulses");
+        CombatChecks.Run(garden,16);bool bloom=false;
+        for(int i=0;i<garden.fx.Count;i++){
+            Ripple e=garden.fx[i];if(e.tag==5 && e.element==3 && e.pulse==1 && e.signature==7){bloom=true;}
+        }
+        pulse=garden.Danger();CombatChecks.Verify(bloom && pulse!=null && pulse.pulse==2,"bloom retains identity, next pulse armed");
+        Console.WriteLine("projectile and pulse telegraphs failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void ConvoyChecks(){
+        for(int tempo=0;tempo<3;tempo++){
+            Battle game=new Battle(0,1,1,1);game.SetTempo(tempo);
+            int period=game.WavePeriod();
+            game.tick=period+1;game.Hit(game.me,game.units[7],20000);
+            for(int wave=1;wave<9;wave++){
+                int start=game.units.Count;
+                if(wave>1){game.tick=wave*period;game.Wave();}else{start=game.troopStart;}
+                CombatChecks.Verify(game.units.Count-start==18,"wave stays at three per lane");
+                for(int i=0;i<18;i++){
+                    Fighter u=game.units[start+i];
+                    CombatChecks.Verify(u.IsCannon()==(i%3==2 && wave%3==2),"third wave cadence");
+                    CombatChecks.Verify(u.IsGuard()==(i==6 && wave%2==0),"one guard on the breached lane every other wave");
+                    CombatChecks.Verify(game.valley.Open(u.x,u.y),"spawn inside lane");
+                    if(i%3==2){
+                        Fighter left=game.units[start+i-2];Fighter right=game.units[start+i-1];
+                        CombatChecks.Verify(left.Distance(right.x,right.y)>70 && left.Distance(u.x,u.y)>86,"frontline and rear spacing");
+                    }
+                }
+            }
+        }
+        Battle g=new Battle(0,1,1,1);g.Stop();g.tick=g.WavePeriod()*2;g.Wave();
+        Fighter gun=g.units[g.units.Count-10];Fighter tower=g.units[7];
+        Fighter shield=g.units[g.troopStart+9];Fighter enemy=g.Hero(1,0);
+        gun.x=tower.x-145;gun.y=tower.y;shield.x=gun.x+40;shield.y=gun.y;
+        enemy.x=tower.x+520;enemy.y=tower.y;enemy.cast=900;
+        g.me.x=gun.x-130;g.me.y=gun.y;
+        g.tick=1500;g.brain.Defense(g,1);
+        CombatChecks.Verify(tower.intruder==gun && enemy.post==tower,"lone visible cannon warrants defense");
+        g.Step();CombatChecks.Verify(CombatChecks.AimingAt(g,gun,tower),"cannon favors tower over closer minion");
+        int hp=tower.life;CombatChecks.Run(g,13);
+        CombatChecks.Verify(gun.firedAt==g.tick && tower.life==hp,"cannon windup and flight");
+        CombatChecks.Run(g,14);CombatChecks.Verify(tower.life==hp-gun.damage-14,"single artillery hit with structural bonus");
+        Fighter cart=g.units[g.units.Count-1];cart.x=g.me.x+50;cart.y=g.me.y;
+        int before=g.gold;g.Hit(g.me,cart,9999);g.Hit(g.me,cart,9999);
+        CombatChecks.Verify(cart.IsCannon() && g.gold==before+32 && cart.fall!=null && cart.fall.impact==21,"wreck and cannon bounty");
+        Fighter guard=g.units[g.troopStart];guard.style=4;
+        int purse=enemy.purse;g.Hit(enemy,guard,9999);
+        CombatChecks.Verify(enemy.purse==purse+26,"bot earns guard bounty");
+        Console.WriteLine("convoy cadence, formation, defense, artillery and bounties failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void BatteryChecks(){
+        Battle g=new Battle(0,1,1);g.Stop();Fighter tower=g.units[7];Fighter me=g.me;
+        Fighter pawn=g.units[g.troopStart];Fighter other=g.units[g.troopStart+1];
+        me.x=tower.x-158;me.y=tower.y+20;
+        pawn.x=tower.x-44;pawn.y=tower.y;pawn.life=600;
+        g.Step();Ripple round=g.TowerShot(tower);
+        CombatChecks.Verify(tower.lockOn==pawn && round!=null && round.power==53,"frontline acquires first lock");
+        other.x=tower.x+27;other.y=tower.y;
+        CombatChecks.Run(g,40);
+        round=g.TowerShot(tower);
+        CombatChecks.Verify(round!=null && round.target==pawn && tower.heat==0,"closer pawn cannot steal tower lock");
+        Fighter defender=g.Hero(1,0);defender.x=tower.x+132;defender.y=tower.y;defender.cast=900;
+        g.Hit(me,defender,10);
+        CombatChecks.Verify(tower.lockOn==me && CombatChecks.AimingAt(g,tower,pawn),"provocation swaps lock without redirecting a committed shot");
+        CombatChecks.Verify(g.mix.key[11]=="danger" && g.mix.pan[11]==0,"lock alert uses the centered warning sample");
+        int before=me.life;
+        for(int n=0;n<5;n++){
+            CombatChecks.Run(g,40);
+            Ripple shot=g.TowerShot(tower);
+            int expected=53+Math.Min(n,3)*14;
+            CombatChecks.Verify(shot!=null && shot.target==me && shot.power==expected && tower.heat==Math.Min(n,3),"hero damage ramps to cap and survives mark expiry");
+            before-=expected;
+        }
+        CombatChecks.Run(g,3);me.x=tower.x-230;g.Step();
+        round=g.TowerShot(tower);
+        CombatChecks.Verify(tower.lockOn==null && tower.heat==0 && round!=null && round.power==95,"range breaks lock without weakening launched bolt");
+        CombatChecks.Run(g,15);CombatChecks.Verify(me.life==before,"actual damage matches committed bolts");
+        me.x=tower.x-155;pawn.life=0;other.life=0;CombatChecks.Run(g,21);
+        round=g.TowerShot(tower);
+        CombatChecks.Verify(tower.lockOn==me && round!=null && round.power==53,"fresh entry at base power");
+        me.x=tower.x-227;CombatChecks.Run(g,2);
+        CombatChecks.Verify(tower.lockOn==null && g.TowerShot(tower)==null && tower.heat==0,"cancel at true range edge");
+        Battle farm=new Battle(0,1,1);farm.Stop();Fighter own=farm.units[3];Fighter victim=farm.units[farm.troopStart+9];
+        farm.me.x=own.x+35;farm.me.y=own.y;victim.x=own.x+155;victim.y=own.y;victim.life=80;
+        farm.Step();CombatChecks.Verify(!farm.LastHit(victim),"unreleased tower shot not counted");
+        CombatChecks.Run(farm,2);int pending=farm.PendingDamage(farm.me,victim);
+        CombatChecks.Verify(pending==53 && farm.FarmHint(victim,pending)==2,"forecast before tower shot lands");
+        Ripple arrow=farm.TowerShot(own);
+        if(arrow!=null){
+            int time=arrow.time;
+            arrow.time=1+farm.me.DrawTime(farm.me.period)+farm.me.FlightTime(victim);
+            CombatChecks.Verify(farm.PendingDamage(farm.me,victim)==0,"later shot wins a same-step impact tie");
+            farm.me.reload=5;
+            CombatChecks.Verify(farm.PendingDamage(farm.me,victim)==53,"include time until next basic attack");
+            farm.me.reload=0;arrow.time=time;
+        }
+        victim.life=50;CombatChecks.Verify(!farm.LastHit(victim),"no arrow when tower gets kill");
+        victim.life=80;int purse=farm.gold;farm.Order(victim.x,victim.y,victim,false);
+        CombatChecks.Run(farm,18);CombatChecks.Verify(farm.farm==1 && farm.gold==purse+19,"take the forecast last hit");
+        Battle ai=new Battle(0,1,1);Fighter fort=ai.units[3];Fighter bot=ai.Hero(1,0);
+        CombatChecks.OnApproach(bot,fort,145);ai.Step();
+        Fighter wave=ai.units[ai.troopStart+9];CombatChecks.OnApproach(wave,fort,102);ai.Step();
+        CombatChecks.Verify(fort.lockOn==bot && bot.plan==8 && ai.brain.TowerRisk(ai,fort,bot)==120,"late wave does not protect a locked bot");
+        Battle blind=new Battle(0,1,1);Fighter hidden=blind.units[7];
+        Fighter creep=blind.units[blind.troopStart];creep.x=hidden.x-45;creep.y=hidden.y;
+        blind.Step();CombatChecks.Verify(blind.SeenLock(hidden)==creep,"visible tower lock");
+        blind.Hit(hidden,creep,5000);
+        CombatChecks.Verify(blind.SeenLock(hidden)==null && blind.TowerShot(hidden)==null,"lock UI disappears with vision");
+        Console.WriteLine("tower locks, escalating fire, bot risk and projected last hits failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void SiegeVisualChecks(){
+        Battle g=CombatChecks.Duel(0,1,540);
+        Fighter pawn=g.units[g.troopStart+15];Fighter me=g.me;
+        pawn.x=me.x+me.reach;pawn.y=me.y;pawn.life=31;
+        CombatChecks.Verify(!g.LastHit(pawn),"one short of a last hit");
+        pawn.life=30;CombatChecks.Verify(g.LastHit(pawn),"exact last hit at attack limit");
+        pawn.x++;CombatChecks.Verify(!g.LastHit(pawn),"no hint outside reach");
+        pawn.x--;pawn.barrier=1;CombatChecks.Verify(!g.LastHit(pawn),"respect barrier");
+        me.empowered=8;g.fury[0]=4;pawn.life=61;
+        CombatChecks.Verify(g.LastHit(pawn),"combine buffs before integer rounding");
+        pawn.ward=1;CombatChecks.Verify(!g.LastHit(pawn),"respect damage reduction");
+        pawn.life=20;CombatChecks.Verify(g.LastHit(pawn),"ward and shield threshold");
+        int coins=g.gold;g.Hit(me,pawn,50);g.Hit(me,pawn,50);
+        int rewards=0;
+        for(int i=0;i<g.fx.Count;i++){
+            Ripple e=g.fx[i];if(e.tag==6 && e.element==5 && e.power==19){rewards++;}
+        }
+        CombatChecks.Verify(!g.LastHit(pawn) && rewards==1 && g.gold==coins+19 && g.farm==1 && pawn.beforeHit==20,"last hit credited once");
+        Battle push=new Battle(0,1,1,2);push.Stop();
+        Fighter gun=push.units[7];Fighter player=push.me;
+        player.x=gun.x-152;player.y=gun.y;
+        push.Step();Ripple incoming=push.TowerShot(gun);
+        CombatChecks.Verify(incoming!=null && incoming.target==player && gun.firedAt<0,"acquisition precedes firing");
+        player.x-=210;CombatChecks.Run(push,2);
+        CombatChecks.Verify(push.TowerShot(gun)==null && gun.firedAt<0,"cancel out of range in windup");
+        player.x=gun.x-152;gun.reload=0;CombatChecks.Run(push,3);
+        int fired=push.tick;int hp=player.life;
+        CombatChecks.Verify(push.TowerShot(gun)!=null && gun.firedAt==fired,"fire once after range recheck");
+        push.Hit(player,gun,2000);CombatChecks.Verify(gun.brokenAt==fired && push.TowerShot(gun)==null && !push.Selectable(gun),"ruins lose target and selection");
+        CombatChecks.Run(push,82);
+        CombatChecks.Verify(gun.firedAt==fired && player.life==hp-gun.damage,"last projectile resolves without new shots");
+        Console.WriteLine("last hit, tower firing and ruins failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void OpeningChecks(){
+        for(int hero=0;hero<15;hero++){
+            Battle g=new Battle(hero,1,1,hero);Fighter a=g.me;Fighter bot=g.Hero(1,0);
+            g.SetTempo(hero%3);
+            int first=hero%3;int next=(first+1)%3;
+            CombatChecks.Verify(a.Points()==1 && !a.Knows(0) && !a.Knows(1) && !a.Knows(2) && !a.Available(3),"one free choice on spawn");
+            g.Learn(first);g.Learn(first);g.Cast(next,a.x+40,a.y);g.Cast(3,a.x,a.y);
+            CombatChecks.Verify(a.Knows(first) && a.Points()==0 && !a.Knows(next) && g.fx.Count==0 && g.cd[first]==0 && g.cd[next]==0 && g.cd[3]==0,"no spend on locked or duplicate input");
+            g.BotCast(bot,2,a.x,a.y,2);g.BotCast(bot,3,a.x,a.y,2);
+            CombatChecks.Verify(bot.Ready(0) && !bot.Ready(1) && !bot.Ready(2) && bot.dash==0 && bot.ultimateCD==0 && g.fx.Count==0,"no bot bypass");
+            g.tick=1050*g.season-1;g.Step();g.Cast(next,a.x+35,a.y);
+            CombatChecks.Verify(a.level==2 && a.Knows(next) && g.cd[next]>0 && a.Points()==0 && bot.Knows(1)!=bot.Knows(2),"second choice and bot path");
+            for(int n=3;n<=6;n++){
+                g.tick=(n-1)*1050*g.season-1;g.Step();
+                CombatChecks.Verify(a.Knows(0) && a.Knows(1) && a.Knows(2) && a.Knows(3)==(n==6) && bot.Knows(3)==(n==6),"level three and six gates");
+            }
+        }
+        Battle demo=new Battle(10,2,5);demo.FullLoadout();
+        for(int i=demo.heroStart;i<demo.campStart;i++){
+            CombatChecks.Verify(demo.units[i].Knows(3) && demo.units[i].Points()==0,"all practice heroes have ultimate");
+        }
+        Battle live=new Battle(0,1,1);live.tape=new MatchTape(live);live.Learn(2);live.Cast(0,1200,2200);live.Step();
+        Battle copy=live.tape.Restart();live.tape.Next(copy);
+        CombatChecks.Verify(copy.me.Knows(2) && !copy.me.Knows(0) && copy.cd[0]==0 && copy.cd[2]==0,"replay non-casting choice");
+        Console.WriteLine("15 opening routes, AI unlocks, practice and skill selection replay failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void ContactChecks(){
+        for(int id=0;id<15;id++){
+            Battle g=CombatChecks.Duel(id,1,75);Fighter a=g.me;Fighter b=g.Hero(1,0);
+            bool close=id==1 || id==3 || id==4 || id==8 || id==10 || id==11 || id==14;
+            int reach=a.reach;g.Buy(4);b.x=a.x+a.reach;
+            CombatChecks.Verify(a.reach==reach+24 && a.Melee()==close,"all weapon classes survive range gear");
+            a.reload=0;g.Step();CombatChecks.Run(g,a.drawTicks);
+            int fire=g.tick;int span=a.FlightTime(b);
+            CombatChecks.Verify(span==(close?3:(a.reach/17+1)) && a.dealt==0,"class specific travel time");
+            if(close){
+                CombatChecks.Verify(a.lastCut==fire && a.form==0,"first attack committed");
+                b.barrier=99;b.barrierTime=45;
+                CombatChecks.Run(g,2);
+                CombatChecks.Verify(a.landed<0 && b.barrier==99,"no premature impact");
+                g.Step();
+                CombatChecks.Verify(a.landed==fire+3 && a.swing==4 && a.dealt==0 && b.barrier==99-a.damage,"absorbed cut connects at contact pose");
+                CombatChecks.Run(g,a.reload);
+                CombatChecks.Verify(a.form==1,"opposite hand next");
+                g.Stop();g.Go(b.x,b.y);g.Step();
+                CombatChecks.Verify(a.form==1,"cancel does not skip a stance");
+                CombatChecks.Run(g,a.drawTicks);b.x+=60;CombatChecks.Run(g,3);
+                CombatChecks.Verify(a.dealt==0 && a.landed==fire+3,"out of reach swing cannot follow");
+                g.Stop();CombatChecks.Run(g,66);b.x=a.x+77;g.Go(b.x,b.y);g.Step();
+                CombatChecks.Verify(a.form==0,"idle resets stance");
+            }else{
+                b.x+=100;CombatChecks.Run(g,span);
+                CombatChecks.Verify(a.dealt==a.damage,"real projectiles track beyond reach");
+            }
+        }
+        Battle chase=CombatChecks.Duel(4,1,108);chase.me.reload=0;CombatChecks.Run(chase,5);
+        chase.Cast(2,2450,2272);CombatChecks.Run(chase,3);
+        CombatChecks.Verify(chase.me.dealt==0 && chase.me.landed<0,"no phantom hit while dashing through the target");
+        CutPose c=new CutPose();c.Sample(7,4,false);
+        CombatChecks.Verify(c.load==1 && c.drive==0,"loaded at release");
+        c.Sample(4,4,true);CombatChecks.Verify(c.aim==1 && c.drive==1 && c.load==0,"full extension at contact");
+        c.Sample(3,4,true);CombatChecks.Verify(c.aim==1,"hold on hit");
+        c.Sample(3,4,false);CombatChecks.Verify(c.aim<0.6,"no hold on miss");
+        c.Sample(0,4,true);CombatChecks.Verify(c.aim==0 && c.drive==0 && Math.Abs(c.follow)<0.001,"recover smoothly");
+        Console.WriteLine("15 weapon classes, contact, stance, block and whiff failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void TrafficChecks(){
+        for(int side=0;side<2;side++){
+            Battle g=new Battle(1,1,1);Fighter p=g.Hero(side,0);p.x=2400;p.y=2272;
+            Fighter troop=g.units[g.troopStart+9*side];int sign=1-2*side;
+            troop.x=2400-sign*111;troop.y=2272;
+            double gap=111;double width=0;
+            for(int i=0;i<100;i++){
+                double x=troop.x;double y=troop.y;
+                g.valley.LaneTravel(troop,2400+sign*111,2272,troop.speed,g);
+                gap=Math.Min(gap,troop.Distance(p.x,p.y));width=Math.Max(width,Math.Abs(troop.y-p.y));
+                CombatChecks.Verify(g.valley.Open(troop.x,troop.y) && troop.Distance(x,y)<=troop.speed+0.001,"bypass respects ground and speed");
+            }
+            CombatChecks.Verify(width>38 && gap>=40 && troop.Distance(2400+sign*111,2272)<1 && g.valley.fails==0,"pass a stationary ally on either team");
+            troop.x=2400-sign*60;troop.y=2272;p.walk=2;
+            g.valley.LaneTravel(troop,2400+sign*111,2272,troop.speed,g);
+            CombatChecks.Verify(troop.y==2272,"marching allies keep formation");
+        }
+        Console.WriteLine("two-way bypass, speed and formation failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void InputChecks(){
+        Battle early=CombatChecks.Duel(0,1,100);early.me.reload=0;early.Step();
+        early.Order(2210,2272,null,false);early.Step();
+        CombatChecks.Verify(early.me.x<2400 && early.me.swing==0 && early.me.reload==0,"ground order interrupts early draw on next tick");
+        CombatChecks.Run(early,14);CombatChecks.Verify(early.me.dealt==0,"no phantom projectile after cancel");
+        Battle late=CombatChecks.Duel(0,1,100);late.me.reload=0;CombatChecks.Run(late,6);
+        late.Move(2210,2272);late.Step();
+        CombatChecks.Verify(late.me.x<2400 && late.me.reload>0 && late.mix.gain[0]>0,"last tick movement keeps release");
+        CombatChecks.Run(late,6);CombatChecks.Verify(late.me.dealt==30,"committed shot lands once");
+        Battle fast=CombatChecks.Duel(3,1,70);fast.me.reload=0;fast.Step();
+        CombatChecks.Verify(fast.me.drawTicks==4 && fast.me.reload==fast.me.period,"short melee windup preserves attack period");
+        Battle trident=CombatChecks.Duel(4,1,110);trident.Buy(4);trident.me.reload=0;trident.Step();
+        CombatChecks.Verify(trident.me.reach==148 && trident.me.drawTicks==4,"extra reach never adds windup");
+        fast.Cast(2,2530,2272);CombatChecks.Run(fast,8);
+        CombatChecks.Verify(fast.me.dealt==0 && fast.me.dash==0,"dash cannot carry an unreleased attack");
+        Battle buffer=CombatChecks.Duel(2,1,300);buffer.cd[0]=7;buffer.Cast(0,2470,2272);
+        CombatChecks.Verify(buffer.queuedSlot<0,"ignore premature cooldown command");
+        buffer.Step();buffer.Cast(0,2470,2272);buffer.Cast(0,2530,2272);CombatChecks.Run(buffer,5);
+        CombatChecks.Verify(buffer.queuedSlot==0 && buffer.cd[0]==1 && buffer.fx.Count==0,"last valid input waits until ready");
+        buffer.Step();
+        CombatChecks.Verify(buffer.cd[0]==buffer.duration[0] && buffer.queuedSlot<0 && buffer.fx.Count==1 && buffer.fx[0].x==2530,"cast at exact cooldown boundary");
+        buffer.Move(2210,2272);CombatChecks.Run(buffer,2);
+        CombatChecks.Verify(buffer.me.x<2400 && buffer.me.cast>0,"movement during follow-through");
+        buffer.cd[1]=4;buffer.Cast(1,0,0);buffer.Stop();CombatChecks.Run(buffer,5);
+        CombatChecks.Verify(buffer.queuedSlot<0 && buffer.cd[1]==0 && buffer.me.ward==0,"stop clears buffered heal");
+        Console.WriteLine("ground cancel, release, dash reset and 120ms input window failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void FallChecks(){
+        for(int i=0;i<15;i++){
+            Battle g=CombatChecks.Duel(i,(i+1)%15,125);
+            Fighter a=g.me;Fighter b=g.Hero(1,0);b.heading=(i%2==0?1.57:-1.57);
+            b.swing=11;b.dash=3;b.motion.Record(b,0,true);
+            g.Hit(a,b,4000);FallPose f=b.fall;
+            g.Hit(a,b,4000);
+            CombatChecks.Verify(f.Show(g,b) && g.kills==1 && b.losses==1 && b.motion.count==0 && f.pose.dash==3,"one lethal snapshot");
+            CombatChecks.Verify(f.dx>0.99 && f.direction==(i%2==0?1:-1) && f.Slide(0)==0 && f.Slide(38)==43,"front and back impact axes");
+            Camera cam=new Camera();cam.Center(b.x,b.y);
+            CombatChecks.Verify(!g.Selectable(b) && cam.Pick(g,640,336,1,true)==null,"corpse excluded from click selection");
+            CombatChecks.Run(g,26);
+            CombatChecks.Verify(g.mix.key[6]=="land" && a.life==a.cap && b.x==f.pose.x && b.y==f.pose.y,"land once, no dead action");
+            CombatChecks.Run(g,160);
+            CombatChecks.Verify(!f.Show(g,b) && b.life==0 && b.respawn==124,"fade precedes respawn");
+            CombatChecks.Run(g,124);
+            CombatChecks.Verify(b.life==b.cap && b.returned==310 && !f.Show(g,b) && b.motion.count==0 && b.swing==0 && b.cast==0 && b.flash==0 && b.DrawX(0)==b.x,"clean respawn at base outside vision");
+        }
+        Battle duel=CombatChecks.Duel(3,5,114);Fighter attacker=duel.Hero(1,0);
+        duel.Hit(attacker,duel.me,900);FallPose mine=duel.me.fall;
+        CombatChecks.Verify(mine.Show(duel,duel.me) && mine.killer==duel.HeroName(5) && mine.wait==310 && !duel.Sees(0,2400,2272),"own body stays without granting vision");
+        CombatChecks.Verify(mine.Opacity(112)==1 && mine.Opacity(148)>0.49 && mine.Opacity(148)<0.52 && mine.Opacity(185)==0,"hold and fade curve");
+        Battle recap=CombatChecks.Duel(0,5,150);Fighter shooter=recap.Hero(1,0);
+        recap.Hit(shooter,recap.me,31);recap.tick=1;recap.me.barrier=40;
+        recap.Hit(shooter,recap.me,20);recap.Hit(shooter,recap.me,52);
+        recap.tick=400;recap.Hit(shooter,recap.me,900);
+        CombatChecks.Verify(recap.recap.lost==recap.me.cap-31 && recap.recap.blocked==40 && recap.recap.last==recap.me.cap-63,"eight seconds of actual loss, combined shields and overkill");
+        recap.Buy(2);
+        CombatChecks.Verify(recap.me.life==0 && recap.me.items[1],"base health purchase cannot revive the player");
+        CombatChecks.Run(recap,recap.me.respawn);recap.me.ward=0;
+        recap.Hit(shooter,recap.me,4000);
+        CombatChecks.Verify(recap.recap.lost==recap.me.cap && recap.recap.last==recap.me.cap && recap.recap.blocked==0,"previous life excluded from recap");
+        Battle hidden=CombatChecks.Duel(2,6,810);Fighter red=hidden.Hero(1,0);
+        hidden.Hit(hidden.me,red,900);hidden.me.x=red.x;
+        CombatChecks.Verify(!red.fall.Show(hidden,red),"hidden death cannot be discovered later");
+        Battle wave=CombatChecks.Duel(1,2,300);
+        for(int j=0;j<18;j++){
+            Fighter troop=wave.units[wave.troopStart+j];troop.x=2420;troop.y=2272;
+            wave.Hit(troop.side==0?wave.Hero(1,0):wave.me,troop,500);
+        }
+        wave.Step();
+        CombatChecks.Verify(wave.units.Count==wave.troopStart && wave.fallenTroops.Length==16 && wave.fallenTroops[0].side==1,"bounded troop poses stay outside simulation");
+        CombatChecks.Run(wave,68);
+        Fighter last=wave.fallenTroops[1];
+        CombatChecks.Verify(!last.fall.Show(wave,last),"troop fades quickly");
+        Console.WriteLine("15 fatal poses, vision, selection, respawn and troop pool failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void MotionChecks(){
+        ShadowBudget budget=new ShadowBudget();
+        CombatChecks.Verify(!budget.Reduce(true,6,1900) && !budget.Reduce(true,95,811) && !budget.Reduce(false,150,500) && !budget.Reduce(true,151,600),"ignore loading or paused stalls");
+        for(int i=0;i<310;i++){budget.Reduce(true,152+i,20);}
+        CombatChecks.Verify(!budget.Reduce(true,462,550) && budget.Reduce(true,498,650),"two stalls within six seconds");
+        budget.manual=true;
+        CombatChecks.Verify(!budget.Reduce(true,523,560) && !budget.Reduce(true,538,500),"respect manual F8");
+        ShotPose shot=new ShotPose();
+        for(int span=3;span<=17;span++){
+            shot.Sample(7,span);CombatChecks.Verify(shot.ready==1 && shot.tension==1 && shot.recoil==0,"full draw at launch");
+            shot.Sample(5,span);CombatChecks.Verify(shot.ready==1 && shot.tension==0 && shot.recoil>0.9 && shot.release==1,"hold extension after release");
+            shot.Sample(0,span);CombatChecks.Verify(shot.ready==0 && shot.tension==0 && shot.recoil==0 && shot.release==0,"settled after recoil");
+        }
+        Battle g=CombatChecks.Duel(0,1,300);Fighter hero=g.me;Fighter rival=g.Hero(1,0);
+        g.Step();g.Cast(2,2600,2272);g.Step();double first=hero.x-2400;
+        g.Step();double second=hero.x-2400-first;
+        CombatChecks.Verify(first>0 && second>first && second<32,"accelerating dash");
+        CombatChecks.Run(g,6);
+        CombatChecks.Verify(hero.x==2535 && hero.dash==0 && hero.motion.Back(8).dash==8 && hero.motion.Back(8).x==2400,"dash endpoint and old pose");
+        CombatChecks.Run(g,18);CombatChecks.Verify(hero.motion.count==16 && hero.motion.Back(15).tick==g.tick-15,"bounded trail");
+        hero.x=2240;g.Step();CombatChecks.Verify(hero.motion.count==1,"no trail across teleport");
+        g.Buy(8);g.Drink(1);g.Move(2400,2272);g.Step();
+        CombatChecks.Verify(hero.motion.lastRun==g.tick && hero.x>2240+hero.speed && g.mix.key[1]=="rush","haste displacement and rush cue");
+        hero.motion.Record(hero,g.tick,false);CombatChecks.Verify(hero.motion.count==0,"fog clears trail");
+        // Dash resets the auto attack timer, so start the shield trial at full life.
+        g=CombatChecks.Duel(0,1,300);hero=g.me;rival=g.Hero(1,0);
+        rival.barrier=120;rival.barrierTime=150;g.mix.Clear();g.Hit(hero,rival,70);
+        CombatChecks.Verify(rival.life==rival.cap && rival.motion.Chip(rival,g.tick)==0 && g.mix.key[2]=="guard","guard feedback without health loss");
+        g.Hit(hero,rival,150);CombatChecks.Verify(rival.barrier==0 && rival.motion.Chip(rival,g.tick)==100 && g.mix.key[2]=="shatter","barrier break and health chip");
+        CombatChecks.Verify(rival.motion.Chip(rival,g.tick+20)==0 && rival.motion.kickX>0 && rival.x==2700,"visual recoil does not move hitbox");
+        rival.heading=0;rival.motion.Hurt(rival,hero,g.tick,80,true);
+        CombatChecks.Verify(rival.motion.roll<0 && rival.motion.pitch==0 && rival.motion.Kick(g.tick+10)==0,"side impact rebounds without forward lean");
+        rival.heading=1.57079633;rival.motion.Hurt(rival,hero,g.tick,80,true);
+        CombatChecks.Verify(rival.motion.pitch>0 && Math.Abs(rival.motion.roll)<0.001,"back hit pitches forward");
+        g.mix.Clear();g.tick+=6;g.Hit(hero,rival,90);CombatChecks.Verify(g.mix.key[7]=="crush" && g.mix.gain[7]>0,"heavy impact cue");
+        g.Hit(hero,rival,9999);CombatChecks.Verify(g.mix.key[8]=="finish" && g.fx[g.fx.Count-1].power==rival.cap-190,"kill cue and clipped damage");
+        Console.WriteLine("dash, haste, pose history, guard and impact failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void TimingChecks(){
+        Battle volley=CombatChecks.Duel(0,1,100);volley.me.reload=0;
+        CombatChecks.Run(volley,6);
+        CombatChecks.Verify(volley.mix.gain[0]==0 && volley.sound==0 && volley.me.swing==8,"silent windup");
+        volley.Step();CombatChecks.Verify(volley.mix.gain[0]>0 && volley.mix.key[0]=="bow" && volley.me.dealt==0,"release before contact");
+        volley.mix.Clear();CombatChecks.Run(volley,6);
+        CombatChecks.Verify(volley.mix.gain[0]==0 && volley.me.dealt==30,"single release and impact");
+        Battle miss=CombatChecks.Duel(5,1,100);miss.me.reload=0;CombatChecks.Run(miss,6);
+        miss.Hero(1,0).x+=200;miss.Step();CombatChecks.Verify(miss.mix.gain[0]==0 && miss.me.dealt==0,"cancelled shot stays silent");
+        Battle chain=CombatChecks.Duel(2,1,300);chain.Cast(2,2600,2272);CombatChecks.Run(chain,2);
+        chain.Cast(0,2700,2272);CombatChecks.Verify(chain.queuedSlot==0 && chain.cd[0]==0,"buffer early cast through dash");
+        chain.Step();chain.Cast(1,2700,2272);chain.Cast(0,2700,2272);chain.Cast(0,2695,2273);chain.Cast(2,0,0);
+        chain.Move(2460,2272);CombatChecks.Run(chain,4);
+        CombatChecks.Verify(chain.queuedSlot==0 && chain.cd[0]==0 && chain.cd[1]==0,"preserve last valid aim without spending cooldown");
+        chain.Step();Ripple zone=chain.fx[chain.fx.Count-1];
+        CombatChecks.Verify(chain.me.dash==0 && chain.queuedSlot==-1 && chain.cd[0]==chain.duration[0] && zone.tag==4 && zone.x==2695 && zone.y==2273 && chain.moving,"cast once on landing, keep move order");
+        chain.Step();CombatChecks.Verify(chain.cd[0]==chain.duration[0]-1 && chain.cd[1]==0,"no repeated cast");
+        for(int i=0;i<3;i++){
+            Battle stop=CombatChecks.Duel(3,1,300);stop.Cast(2,2600,2272);CombatChecks.Run(stop,7);stop.Cast(3,2640,2272);
+            if(i==0){stop.Halt();}else if(i==1){stop.Hit(stop.Hero(1,0),stop.me,9999);}else{stop.cd[3]=30;}
+            stop.Step();CombatChecks.Verify(stop.queuedSlot==-1 && stop.cd[3]==(i==2?29:0),"stop, death and landing revalidation");
+        }
+        Battle alerts=CombatChecks.Duel(2,2,185);Fighter mage=alerts.Hero(1,0);
+        alerts.Storm(alerts.me,2400,2272,3,50,112);alerts.Storm(mage,2520,2272,4,50,100);
+        CombatChecks.Verify(alerts.Danger()==null,"ignore friendly and distant warnings");
+        alerts.BotCast(mage,3,2400,2272,2);mage.cast=500;Ripple first=alerts.Danger();
+        CombatChecks.Verify(first!=null && first.time==25 && alerts.fx[3].warningSpan==19,"first of three storm pulses");
+        alerts.Storm(mage,2500,2272,10,10,100);Ripple urgent=alerts.Danger();CombatChecks.Verify(urgent!=null && urgent.time==10,"earliest danger at exact boundary");
+        CombatChecks.Run(alerts,25);Ripple next=alerts.Danger();CombatChecks.Verify(next!=null && next.time==19,"next storm pulse takes over");
+        alerts.me.life=0;CombatChecks.Verify(alerts.Danger()==null,"clear warnings on death");
+        Camera cam=new Camera();cam.Center(2400,2272);cam.perspective=true;
+        CombatChecks.Verify(cam.AtY(2350,0)==cam.Y(2350) && cam.AtX(2600,2350,0)==cam.XZ(2600,2350) && cam.AtY(2272,70)<360 && cam.AtX(2600,2272,70)>cam.XZ(2600,2272),"perspective elevation");
+        Console.WriteLine("release timing, buffered skills and projection failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void SoundChecks(){
+        Battle g=CombatChecks.Duel(0,1,100);Fighter a=g.me;Fighter b=g.Hero(1,0);
+        a.reload=0;g.Step();b.y+=39;CombatChecks.Run(g,5);
+        CombatChecks.Verify(Math.Abs(a.wanted-Math.Atan2(100.0,39.0))<0.001,"track a moving target while drawing");
+        g.Move(2210,2272);CombatChecks.Run(g,3);
+        CombatChecks.Verify(a.motion.Back(0).forward< -0.7 && a.x<2400,"backpedal on recovery");
+        g.Move(2320,2390);CombatChecks.Run(g,2);
+        CombatChecks.Verify(a.motion.Back(0).lateral< -0.7,"side step on recovery");
+        g.Halt();g.Step();CombatChecks.Verify(a.motion.Back(0).brake>0.2,"settle into stop");
+        g=CombatChecks.Duel(2,0,375);g.Move(2250,2272);g.Step();CombatChecks.Run(g,11);
+        CombatChecks.Verify(g.mix.key[5]=="step" && g.me.motion.planted==12,"foot contact follows traveled distance");
+        g.mix.Clear();g.Halt();CombatChecks.Run(g,15);CombatChecks.Verify(g.mix.gain[5]==0,"stationary feet stay quiet");
+        g=CombatChecks.Duel(5,1,290);g.Cast(0,2400,2342);
+        CombatChecks.Verify(g.mix.key[1]=="gun" && g.mix.gain[4]==0,"launch before detonation");
+        g.mix.Clear();CombatChecks.Run(g,22);CombatChecks.Verify(g.me.dealt==0 && g.mix.key[4]=="blast","missed artillery still lands");
+        g=CombatChecks.Duel(2,5,500);b=g.Hero(1,0);g.BotCast(b,0,2400,2272,2);
+        CombatChecks.Verify(g.mix.gain[6]==0,"no distant cast leak");
+        b.x=2590;b.spell=0;g.BotCast(b,0,2400,2272,2);g.Hit(g.me,b,34);g.Hit(b,g.me,34);
+        CombatChecks.Verify(g.mix.key[6]=="gun" && g.mix.gain[6]<g.mix.gain[2] && g.mix.gain[3]>0,"nearby and personal audio stay distinct");
+        CombatChecks.Verify(g.mix.pan[6]==1 && g.mix.pan[2]==1 && g.mix.pan[3]==0,"right source, right target, centered damage");
+        g.mix.Clear();g.Hit(b,g.me,34);CombatChecks.Verify(g.mix.gain[3]==0,"rapid hit cooldown");
+        CombatSound bus=new CombatSound();
+        bus.At(1,6,"gun",16,48,4,-190);bus.Offer(1,0,"gun",59,100,1);
+        bus.Offer(1,2,"shatter",56,130,3);bus.Balance(1);
+        CombatChecks.Verify(bus.gain[6]==0 && bus.gain[0]==59 && bus.gain[2]==56,"deduplicate before limiting levels");
+        bus.Clear();bus.At(3,13,"steel",10,22,7,-75);bus.At(4,14,"gun",24,71,8,80);
+        CombatChecks.Verify(bus.gain[13]>0 && bus.gain[14]==24 && bus.pan[14]==1,"lane clashes do not mute cart fire");
+        bus.Clear();bus.At(6,6,"steel",15,45,4,-70);bus.Offer(6,1,"crest",57,103,1);
+        bus.At(6,14,"crush",32,104,7,0);
+        bus.Offer(6,3,"shatter",56,130,3);bus.Offer(6,11,"danger",36,150,24);bus.Balance(6);
+        int total=0;for(int k=0;k<bus.gain.Length;k++){total+=bus.gain[k];}
+        CombatChecks.Verify(total<=120 && bus.pan[6]==-1 && bus.gain[6]<5 && bus.gain[3]>=54 && bus.gain[11]>=35,"protect warning and shatter under load");
+        CombatChecks.Verify(bus.gain[14]>0 && bus.gain[14]<10,"cart break ducks under a warning");
+        g=CombatChecks.Duel(1,2,290);b=g.Hero(1,0);
+        g.Storm(g.me,2400,2272,10,45,90);g.Storm(b,2510,2272,14,45,90);
+        g.Storm(b,2400,2272,24,45,90);CombatChecks.Run(g,5);
+        CombatChecks.Verify(g.mix.gain[11]==0,"no friendly, distant or early warning");
+        g.Step();CombatChecks.Verify(g.mix.key[11]=="danger" && g.mix.gain[11]>0,"cue on imminent visible danger");
+        g.mix.Clear();g.Storm(b,2400,2272,12,45,90);CombatChecks.Run(g,17);
+        CombatChecks.Verify(g.mix.gain[11]==0,"overlapping warnings stay quiet");
+        g.Storm(b,2400,2272,25,45,90);CombatChecks.Run(g,7);
+        CombatChecks.Verify(g.mix.gain[11]>0,"warning recovers for next threat");
+        Console.WriteLine("directional gait, aim and sound priorities failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void PreviewChecks(){
+        SkillPlan plan=new SkillPlan();
+        for(int style=0;style<7;style++){
+            for(int slot=0;slot<4;slot++){
+                Battle g=CombatChecks.Duel(style,0,300);Fighter a=g.me;
+                double px=a.x+608;double py=a.y-456;
+                int before=g.fx.Count;double angle=a.wanted;
+                plan.Solve(g,a,slot,px,py);
+                CombatChecks.Verify(g.cd[slot]==0 && g.fx.Count==before && a.wanted==angle && a.dash==0,"aim does not cast");
+                int reach=g.rules.Range(style,slot);
+                CombatChecks.Verify(plan.reach==reach && a.Distance(plan.requestedX,plan.requestedY)<=reach+0.001,"clamped aim");
+                g.Cast(slot,px,py);
+                CombatChecks.Verify(g.cd[slot]==g.duration[slot],"confirm consumes cooldown once");
+                if(slot==1 || (slot==0 && style==3)){
+                    CombatChecks.Verify(plan.radius==reach && plan.x[0]==a.x && plan.y[0]==a.y,"self area");
+                }else if(slot==2){
+                    CombatChecks.Verify(a.landingX==plan.x[0] && a.landingY==plan.y[0] && a.dash==8,"dash endpoint");
+                }else{
+                    bool triple=(style==4 && slot==0) || (style==5 && slot==3);
+                    CombatChecks.Verify(plan.count==(triple?3:1),"preview count");
+                    for(int n=0;n<plan.count;n++){
+                        Ripple fx=g.fx[before+n];
+                        if(plan.line){
+                            CombatChecks.Verify(fx.tag==1 && fx.tx==plan.x[n] && fx.ty==plan.y[n] && Math.Abs(a.Distance(fx.tx,fx.ty)-reach)<0.001,"swept path");
+                        }else{
+                            CombatChecks.Verify(fx.tag==4 && fx.x==plan.x[n] && fx.y==plan.y[n] && fx.radius==plan.radius,"area center and radius");
+                            if(triple){CombatChecks.Verify(fx.time==22+n*12,"artillery sequence");}
+                        }
+                    }
+                }
+            }
+        }
+        Battle wall=CombatChecks.Duel(3,0,300);
+        wall.me.x=2300;wall.me.y=2230;plan.Solve(wall,wall.me,2,2120,2060);
+        wall.Cast(2,2120,2060);
+        CombatChecks.Verify(plan.blocked && wall.valley.Open(plan.x[0],plan.y[0]) && wall.me.landingX==plan.x[0] && wall.me.landingY==plan.y[0],"blocked dash marker");
+        Console.WriteLine("28 skill previews and terrain clipping failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void Orders(){
+        Battle g=CombatChecks.Duel(0,1,110);Fighter b=g.Hero(1,0);
+        Fighter second=new Fighter(1,2,2,2510,2328,420,30,120,40,3.0);
+        second.cast=500;g.units.Add(second);
+        Camera cam=new Camera();
+        for(int backend=0;backend<2;backend++){
+            cam.perspective=backend==1;
+            for(int zoom=0;zoom<3;zoom++){
+                cam.zoom=zoom==0?0.72:(zoom==1?1.29:1.98);cam.Center(2310,2220);
+                int head=cam.AtX(second.x,second.y,82);
+                CombatChecks.Verify(cam.Pick(g,head,cam.AtY(second.y,82),1.0,false)==second,"front torso wins overlap");
+                CombatChecks.Verify(cam.Pick(g,cam.AtX(b.x,b.y,92),cam.AtY(b.y,92),1.0,false)==b,"exposed back hero");
+                CombatChecks.Verify(cam.Pick(g,head+115,cam.Y(second.y),1.0,false)==null,"ground outside projected body");
+            }
+        }
+        second.life=0;
+        CombatChecks.Verify(cam.Pick(g,cam.XZ(second.x,second.y),cam.Y(second.y),1.0,false)==null,"dead unit ignored");
+        b.x=g.valley.reedsX[0];b.y=g.valley.reedsY[0];g.me.x=b.x-120;g.me.y=b.y;
+        cam.Center(b.x,b.y);
+        CombatChecks.Verify(cam.Pick(g,640,360,1.0,false)==null && g.AttackPick(b.x,b.y,b)==null,"brush hides both targeting modes");
+        g.Scout(b.x,b.y);g.Order(b.x,b.y,b,false);g.beacon=1;g.Step();
+        CombatChecks.Verify(g.focus==null && !g.moving,"chase ends on lost vision");
+        g=CombatChecks.Duel(0,1,105);b=g.Hero(1,0);g.me.reload=0;
+        g.Move(2350,2272);CombatChecks.Run(g,10);
+        CombatChecks.Verify(g.me.x<2370 && g.me.swing==0 && g.me.reload==0,"move through attack range");
+        CombatChecks.Run(g,6);CombatChecks.Verify(!g.moving && g.me.swing==13,"idle auto resumes on arrival");
+        g.Stop();CombatChecks.Run(g,45);
+        CombatChecks.Verify(g.holding && g.me.dealt==0 && g.me.reload==0 && g.me.swing==0,"stop cancels draw and holds");
+        g.Order(b.x,b.y,b,false);CombatChecks.Run(g,7);g.Stop();CombatChecks.Run(g,20);
+        CombatChecks.Verify(g.holding && g.me.dealt==30,"stop preserves projectile");
+        g.Cast(0,b.x,b.y);CombatChecks.Verify(!g.holding,"cast releases hold");
+        g=CombatChecks.Duel(0,1,280);b=g.Hero(1,0);g.me.reload=0;
+        Fighter near=new Fighter(1,2,3,2485,2290,200,5,20,40,0);g.units.Add(near);
+        g.Order(b.x,b.y,b,false);CombatChecks.Run(g,10);
+        CombatChecks.Verify(g.me.x>2430 && g.me.swing==0 && g.focus==b,"direct pursuit ignores wave");
+        b.x=2575;
+        CombatChecks.Verify(g.AttackPick(2480,2290,null)==near && g.AttackPick(2480,2290,b)==b,"cursor distance and explicit priority");
+        g.Order(2300,2272,null,true);g.Step();
+        CombatChecks.Verify(g.attackMove && g.focus==null && g.me.swing==13,"attack move starts in range");
+        double start=g.me.x;CombatChecks.Run(g,6);
+        CombatChecks.Verify(g.me.x<start && g.me.reload>0,"move on release tick");
+        near.x=2700;b.x=2800;CombatChecks.Run(g,50);
+        CombatChecks.Verify(!g.attackMove && !g.moving && g.me.Distance(2300,2272)<1.0,"no chase past attack waypoint");
+        g.Order(0,0,g.units[4],false);
+        CombatChecks.Verify(!g.moving && g.focus==null,"protected core rejected");
+        Fighter crab=g.CampUnit(0);g.me.x=crab.x-100;g.me.y=crab.y;
+        CombatChecks.Verify(g.AttackPick(crab.x,crab.y,null)==null && g.AttackPick(crab.x,crab.y,crab)==crab,"neutral camp opt-in");
+        Console.WriteLine("projected selection, attack move, chase and stop failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void RescueChecks(){
+        Battle peel=new Battle(0,3,1,3);peel.OpenSkills();Fighter diver=peel.Hero(1,0);Fighter helper=peel.Hero(0,1);Fighter carry=peel.Hero(0,2);
+        helper.x=2250;helper.y=2272;carry.x=2550;carry.y=2272;carry.life=carry.cap*3/5;
+        diver.x=2610;diver.y=2272;helper.intent=diver;helper.rethink=500;peel.Step();
+        CombatChecks.Verify(helper.plan==6 && helper.rescue==carry && helper.intent==diver && helper.x>2250,"respond at 60 percent health under melee dive");
+
+        Battle heal=new Battle(3,1,3,6);heal.OpenSkills();Fighter healer=heal.Hero(1,0);Fighter tank=heal.Hero(1,1);Fighter mage=heal.Hero(1,2);
+        healer.x=2250;healer.y=2272;tank.x=2130;tank.y=2272;tank.life=220;mage.x=2470;mage.y=2272;mage.life=205;
+        heal.me.x=2540;heal.me.y=2272;heal.Stop();mage.slow=50;tank.cast=100;mage.cast=100;heal.Step();
+        CombatChecks.Verify(healer.rescue==mage && mage.slow==0 && mage.life==343 && healer.ultimateCD>0 && heal.fx[0].x==2470,"cleanse and center healing field on endangered backline");
+
+        // Both allies have accepted Z. Only the guard should turn back to peel the other enemy.
+        Battle conflict=new Battle(5,3,2,3);conflict.OpenSkills();Fighter guard=conflict.Hero(0,1);Fighter other=conflict.Hero(0,2);
+        Fighter blade=conflict.Hero(1,0);Fighter mark=conflict.Hero(1,1);
+        conflict.me.x=2550;conflict.me.y=2272;conflict.me.life=240;conflict.me.reload=500;
+        guard.x=2360;guard.y=2272;other.x=2220;other.y=2272;blade.x=2610;blade.y=2272;mark.x=2110;mark.y=2272;
+        guard.intent=mark;guard.rethink=500;conflict.MarkHero(mark);
+        CombatChecks.Verify(guard.joining && other.joining,"both allies initially accept focus");conflict.Step();
+        CombatChecks.Verify(!guard.joining && guard.rescue==conflict.me && guard.intent==blade && guard.spell>0 && guard.plan==10,"guard turns from focus to slow the diver");
+        CombatChecks.Verify(other.joining && other.intent==mark && other.plan==9 && other.rescue==null && conflict.priority==mark,"second ally maintains focus");
+
+        Battle low=CombatChecks.Duel(0,3,100);Fighter fragile=low.Hero(1,0);fragile.cast=0;fragile.life=fragile.cap/4;int hp=fragile.life;low.Step();
+        CombatChecks.Verify(fragile.life>hp && fragile.retreat && fragile.plan==4 && fragile.swing==0 && fragile.dash==8 && fragile.landingX>fragile.x,"withdraw after self heal, dash away from the threat");
+
+        int[] picks=new int[10];picks[1]=7;picks[2]=6;picks[3]=2;
+        Battle one=new Battle(0,4,1,3,picks);one.OpenSkills();Fighter enemy=one.Hero(1,0);Fighter back=one.Hero(0,1);Fighter h1=one.Hero(0,2);Fighter h2=one.Hero(0,3);
+        back.x=2600;back.y=2272;back.life=back.cap/2;enemy.x=2660;enemy.y=2272;enemy.cast=100;
+        h1.x=2250;h1.y=2272;h2.x=2200;h2.y=2340;int lane=h1.lane;int marker=h1.marker;one.Step();
+        CombatChecks.Verify(back.life*5>back.cap*3 && h1.plan==6 && h1.rescue==back && h2.rescue==null,"one responder even when healer acts first");
+        one.Step();CombatChecks.Verify(h1.rescue==back && h2.rescue==null,"keep assignment during partial recovery");
+        enemy.x=3900;enemy.y=600;double x=h1.x;one.Step();
+        CombatChecks.Verify(h1.rescue==null && h2.rescue==null && h1.intent==null && h1.plan==0 && h1.lane==lane && h1.marker==marker && h1.x<x,"return to lane after danger passes");
+
+        Battle dash=new Battle(5,2,1,3);dash.OpenSkills();Fighter wall=dash.Hero(0,1);Fighter knife=dash.Hero(1,0);
+        dash.me.x=2510;dash.me.y=2272;dash.me.life=240;wall.x=2340;wall.y=2272;wall.spell=100;wall.ultimateCD=100;
+        knife.x=2570;knife.y=2272;knife.cast=100;dash.Step();
+        CombatChecks.Verify(wall.dash==0 && wall.x>2340,"close the last gap before spending dash");dash.Step();
+        CombatChecks.Verify(wall.plan==10 && wall.dash==8 && wall.landingX<knife.x && knife.Distance(wall.landingX,wall.landingY)<=wall.reach,"intercept with gap closer when slow is unavailable");
+        CombatChecks.Run(dash,9);
+        CombatChecks.Verify(wall.intent==knife && dash.me.ward>0 && wall.dealt==dash.rules.Shock(wall),"shield ally and shock intruder on arrival");
+        CombatChecks.Run(dash,12);
+        CombatChecks.Verify(wall.intent==knife && wall.dealt==dash.rules.Shock(wall)+wall.damage,"follow through with a landed attack after collision separation");
+        for(int order=0;order<2;order++){
+            Battle rush=new Battle(5,2,1,3);rush.OpenSkills();Fighter shield=rush.Hero(0,1);Fighter raider=rush.Hero(1,0);
+            rush.me.x=2490;rush.me.y=2272;rush.me.life=120;shield.x=2340;shield.y=2272;
+            raider.x=2550;raider.y=2272;raider.cast=100;
+            if(order==1){rush.MarkHero(raider);}
+            rush.Step();
+            if(order==1){CombatChecks.Verify(shield.joining && rush.priority==raider,"preserve focus when the marked enemy is the diver");}
+            CombatChecks.Verify(shield.dash==8 && shield.spell==0 && shield.ultimateCD==0,"rush to shield critical ally before offensive windup");
+            CombatChecks.Run(rush,9);CombatChecks.Verify(rush.me.ward>0 && rush.me.life>120,"emergency shield reaches ally");
+        }
+
+        Battle tower=new Battle(5,2,1,3);tower.OpenSkills();Fighter fort=tower.units[7];Fighter sentry=tower.Hero(0,1);Fighter bait=tower.Hero(1,0);
+        tower.me.x=fort.x-210;tower.me.y=fort.y;tower.me.life=180;bait.x=fort.x-150;bait.y=fort.y;bait.cast=100;
+        sentry.x=fort.x-360;sentry.y=fort.y;tower.Step();
+        CombatChecks.Verify(sentry.rescue==null && sentry.dash==0,"no rescue dive under an enemy tower");
+
+        Battle fog=new Battle(5,2,1,3);fog.OpenSkills();Fighter hidden=fog.Hero(1,0);Fighter escort=fog.Hero(0,1);
+        hidden.x=fog.valley.reedsX[0];hidden.y=fog.valley.reedsY[0];fog.me.x=hidden.x-90;fog.me.y=hidden.y;fog.me.life=200;
+        escort.x=hidden.x-270;escort.y=hidden.y;hidden.cast=100;fog.Step();
+        CombatChecks.Verify(escort.rescue==null && escort.intent==null,"unseen attacker cannot trigger rescue");
+        fog.Scout(hidden.x,hidden.y);fog.Step();CombatChecks.Verify(escort.rescue==fog.me,"revealed attacker can trigger rescue");
+        fog.beacon=1;fog.Step();CombatChecks.Verify(escort.rescue==null && escort.intent==null,"drop hidden threat during cast");
+        Console.WriteLine("team rescue, focus split, escape and interception failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static Battle Crossfire(){
+        int[] picks=new int[10];picks[1]=6;picks[6]=4;
+        Battle g=new Battle(1,2,2,2,picks);g.OpenSkills();g.pearl=999;
+        Fighter gun=g.Hero(0,1);Fighter target=g.Hero(1,0);Fighter diver=g.Hero(1,1);
+        g.me.x=2290;g.me.y=2330;g.Stop();
+        gun.x=2400;gun.y=2272;gun.life=gun.cap*2/3;gun.reload=18;
+        target.x=2400;target.y=2120;target.cast=100;
+        diver.x=2460;diver.y=2272;diver.cast=100;
+        g.MarkHero(target);return g;
+    }
+    static void FormationChecks(){
+        Battle retreat=CombatChecks.Duel(1,0,70);Fighter runner=retreat.Hero(1,0);
+        runner.cast=0;runner.life=54;runner.shieldCD=90;runner.potionCD=90;
+        retreat.Storm(retreat.me,2605,2272,21,130,49);retreat.Step();
+        CombatChecks.Verify(runner.dash==8 && runner.plan==4 && Math.Abs(runner.landingY-2272)>49 && runner.landingX>2540,"retreat around a warned landing");
+        Battle trapped=CombatChecks.Duel(1,0,70);Fighter pinned=trapped.Hero(1,0);
+        pinned.cast=0;trapped.Storm(trapped.me,2470,2272,20,150,190);
+        CombatChecks.Verify(!trapped.brain.Withdraw(trapped,pinned,trapped.me,1) && pinned.escape==0,"save escape when all landings are unsafe");
+        Battle g=CombatChecks.Crossfire();Fighter gun=g.Hero(0,1);Fighter diver=g.Hero(1,1);
+        g.Step();
+        CombatChecks.Verify(gun.plan==12 && gun.dash==8 && gun.joining && gun.intent==g.priority,"kite a different diver without dropping Z");
+        CombatChecks.Verify(g.brain.action[gun.plan]=="换位" && g.priority.Distance(gun.landingX,gun.landingY)<=gun.reach,"hold focus in range when a safe angle exists");
+        CombatChecks.Verify(diver.Distance(gun.landingX,gun.landingY)>diver.reach+15 && g.valley.Open(gun.landingX,gun.landingY),"clear the melee attack radius");
+        double px=gun.landingX;double py=gun.landingY;
+        CombatChecks.Run(g,8);
+        CombatChecks.Verify(gun.dash==0 && gun.Distance(px,py)<0.01 && gun.intent==g.priority,"arrive at the evaluated endpoint");
+
+        Battle warned=CombatChecks.Crossfire();gun=warned.Hero(0,1);
+        warned.Storm(warned.Hero(1,0),px,py,21,110,48);warned.Step();
+        CombatChecks.Verify(gun.plan==12 && gun.Distance(gun.landingX,gun.landingY)>90,"sidestep with an alternate landing");
+        double dx=gun.landingX-px;double dy=gun.landingY-py;
+        CombatChecks.Verify(dx*dx+dy*dy>48*48,"avoid a visible warning at the preferred landing");
+
+        Battle blocked=CombatChecks.Crossfire();gun=blocked.Hero(0,1);
+        blocked.Storm(blocked.Hero(1,0),2400,2272,21,110,190);blocked.Step();
+        CombatChecks.Verify(gun.dash==0 && gun.escape==0,"save E if every landing is threatened");
+        Battle finish=CombatChecks.Crossfire();gun=finish.Hero(0,1);gun.reload=0;finish.priority.life=gun.damage;
+        finish.Step();
+        CombatChecks.Verify(gun.dash==0 && gun.swing==13 && gun.intent==finish.priority,"take a lethal basic attack before repositioning");
+
+        Battle fog=CombatChecks.Crossfire();gun=fog.Hero(0,1);diver=fog.Hero(1,1);
+        diver.x=fog.valley.reedsX[0];diver.y=fog.valley.reedsY[0];
+        gun.x=diver.x-92;gun.y=diver.y;fog.priority.x=gun.x-110;fog.priority.y=gun.y;
+        fog.me.x=diver.x-205;fog.me.y=diver.y;
+        CombatChecks.Verify(fog.brain.Diver(fog,gun)==null,"hidden melee cannot force an escape");
+        fog.Scout(diver.x,diver.y);
+        CombatChecks.Verify(fog.brain.Diver(fog,gun)==diver,"scout reveals the flanking attacker");
+
+        Battle training=CombatChecks.Crossfire();training.difficulty=0;training.Step();
+        CombatChecks.Verify(training.Hero(0,1).dash==0,"beginner keeps basic tactics");
+
+        Battle flank=CombatChecks.Crossfire();Fighter blade=flank.Hero(1,1);
+        Fighter mark=flank.Hero(0,1);Fighter mate=flank.Hero(1,0);
+        blade.x=2570;blade.y=2272;mate.x=2840;mate.y=2272;
+        flank.me.x=2370;flank.me.y=2330;blade.life=blade.cap/2;blade.shieldCD=200;
+        CombatChecks.Verify(!flank.brain.Engage(flank,blade,mark,170,1) && blade.escape==0,"do not dive unsupported into two defenders");
+        mate.x=2660;
+        CombatChecks.Verify(flank.brain.Engage(flank,blade,mark,170,1) && blade.landingX>mark.x && mark.Distance(blade.landingX,blade.landingY)<=blade.reach,"stop on the supported side of the target");
+        Console.WriteLine("crossfire, alternate landings and melee follow-up failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void BraceChecks(){
+        Battle close=CombatChecks.Duel(0,1,170);Fighter wall=close.Hero(1,0);
+        wall.cast=0;wall.life=440;wall.spell=100;wall.ultimateCD=100;
+        close.Step();
+        CombatChecks.Verify(wall.dash==8 && wall.shieldCD==0,"hold self heal when closing into shock range");
+        CombatChecks.Run(close,9);
+        CombatChecks.Verify(wall.ward>0 && wall.life==514 && wall.dealt==close.rules.Shock(wall),"shield and shock together after dash");
+
+        Battle urgent=CombatChecks.Duel(2,1,170);Fighter tank=urgent.Hero(1,0);
+        tank.life=350;tank.cast=0;urgent.Step();
+        CombatChecks.Verify(tank.ward>0 && tank.life==424,"do not delay low-health shield for a shock");
+
+        Battle zone=CombatChecks.Duel(2,1,160);Fighter guard=zone.Hero(1,0);
+        guard.life=555;guard.cast=0;guard.spell=0;
+        zone.Storm(zone.me,guard.x,guard.y,25,90,85);
+        Ripple hit=zone.fx[0];hit.time=8;
+        zone.Step();
+        CombatChecks.Verify(guard.ward>0 && guard.spell>0 && guard.plan==1,"brace and cast inside an unavoidable burst");
+        CombatChecks.Run(zone,7);
+        // Effects grants 200 ticks, then Act spends the first tick in this step.
+        CombatChecks.Verify(guard.life==guard.cap-30 && guard.window==199,"mitigated burst primes counter");
+
+        Battle wave=CombatChecks.Duel(2,1,160);Fighter bot=wave.Hero(1,0);
+        wave.Storm(wave.me,bot.x-74,bot.y,44,80,85);
+        Ripple follow=wave.fx[0];follow.warningSpan=19;follow.time=20;
+        CombatChecks.Verify(!wave.brain.Sidestep(wave,bot,follow,bot.speed,1) && bot.x==2560,"ignore unrevealed follow-up");
+        follow.time=19;
+        CombatChecks.Verify(wave.brain.Sidestep(wave,bot,follow,bot.speed,1) && bot.x>2560,"step out when a visible rim is reachable");
+        Battle grove=CombatChecks.Duel(6,1,200);
+        CombatChecks.Verify(grove.rules.Pulse(grove.me)==34,"base grove pulse");
+        grove.FullLoadout();
+        CombatChecks.Verify(grove.rules.Pulse(grove.me)==44,"equipped grove pulse");
+        Console.WriteLine("shield timing, visible warnings and reachable escapes failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static int Guards(Battle g,Fighter post){
+        int n=0;
+        for(int j=0;j<g.TeamHeroes(post.side);j++){if(g.Hero(post.side,j).post==post){n++;}}
+        return n;
+    }
+    static void DefenseChecks(){
+        Battle split=new Battle(0,3,5);split.difficulty=2;split.tick=24;
+        Fighter west=split.units[5];Fighter east=split.units[6];
+        Fighter a=split.me;Fighter b=split.Hero(0,1);Fighter c=split.Hero(0,2);
+        a.x=west.x-100;a.y=west.y;b.x=east.x;b.y=east.y+180;c.x=west.x-185;c.y=west.y;
+        Fighter local=split.Hero(1,0);local.x=west.x+500;local.y=west.y;local.cast=13;
+        Fighter wounded=split.Hero(1,3);wounded.x=west.x+210;wounded.y=west.y;wounded.life=wounded.cap/4;
+        Fighter other=split.Hero(1,1);other.x=east.x;other.y=east.y-490;
+        Fighter spare=split.Hero(1,2);spare.x=west.x+610;spare.y=west.y;
+        split.Step();
+        CombatChecks.Verify(CombatChecks.Guards(split,west)==2 && CombatChecks.Guards(split,east)==1,"split defense by attackers on two lanes");
+        CombatChecks.Verify(local.post==west && wounded.post==null && other.post==east && spare.post==west,"assign during windup and spare the wounded");
+        CombatChecks.Verify(spare.plan==5 && split.assists==1,"count a real cross-lane rotation");
+        CombatChecks.Run(split,28);
+        CombatChecks.Verify(split.assists==1 && local.post==west,"keep assignment without duplicate support counts");
+        west.life=0;split.Step();
+        CombatChecks.Verify(CombatChecks.Guards(split,west)==0 && west.intruder==null,"drop fallen tower immediately");
+
+        Battle wave=new Battle(0,1,3);Fighter fort=wave.units[5];Fighter guard=wave.Hero(1,0);
+        Fighter front=wave.units[wave.troopStart];Fighter bow=wave.units[wave.troopStart+2];
+        guard.x=fort.x+420;guard.y=fort.y;front.x=fort.x-55;front.y=fort.y;bow.x=fort.x-100;bow.y=fort.y;
+        wave.tick=24;wave.Step();
+        CombatChecks.Verify(guard.post==fort && guard.plan==5 && CombatChecks.Guards(wave,fort)==1,"one bot intercepts an unescorted wave");
+        fort.life=200;wave.Hit(fort,front,999);wave.Step();
+        CombatChecks.Verify(fort.intruder==bow && guard.post==fort && wave.units[wave.troopStart+1]==bow,"retarget after troop removal at a weak tower");
+        wave.Hit(fort,bow,999);wave.Step();
+        CombatChecks.Verify(fort.intruder==null && guard.post==null && guard.plan!=5 && guard.lane==0,"resume lane after wave dies");
+        Battle scout=new Battle(0,1,1);Fighter mid=scout.units[7];Fighter sentry=scout.Hero(1,0);
+        sentry.x=mid.x+440;sentry.y=mid.y;
+        Fighter spear=scout.units[scout.troopStart];Fighter archer=scout.units[scout.troopStart+2];
+        spear.x=mid.x-450;spear.y=mid.y;archer.x=mid.x-475;archer.y=mid.y;
+        scout.tick=25;scout.brain.Defense(scout,1);
+        CombatChecks.Verify(sentry.post==null,"no early wave alert through fog");
+        Fighter eye=scout.units[scout.troopStart+9];eye.x=mid.x-320;eye.y=mid.y;
+        scout.tick=50;scout.brain.Defense(scout,1);
+        CombatChecks.Verify(sentry.post==mid && mid.intruder==spear,"friendly scout gives early warning of incoming minions");
+        eye.life=0;scout.tick++;scout.brain.Defense(scout,1);
+        CombatChecks.Verify(sentry.post==null && mid.intruder==null,"release unseen wave after scout falls");
+        eye.life=80;eye.x=mid.x-510;sentry.x=mid.x+1280;
+        spear.x=mid.x-630;archer.x=mid.x-660;
+        scout.tick=75;scout.brain.Defense(scout,1);
+        CombatChecks.Verify(sentry.post==null,"do not rotate to passing wave on adjacent lane");
+        spear.lane=mid.lane;archer.lane=mid.lane;
+        scout.tick=100;scout.brain.Defense(scout,1);
+        CombatChecks.Verify(sentry.post==mid && mid.intruder==spear,"lane scout gives distant defender time to rotate");
+        eye.life=0;scout.tick++;scout.brain.Defense(scout,1);
+        CombatChecks.Verify(sentry.post==null,"stop rotation on lost scout vision");
+
+        Battle fog=new Battle(0,1,2);fog.OpenSkills();Fighter gate=fog.units[5];Fighter hidden=fog.me;
+        hidden.x=gate.x-450;hidden.y=gate.y;fog.tick=25;fog.brain.Defense(fog,1);
+        CombatChecks.Verify(gate.intruder==null,"ignore nearby attacker outside team vision");
+        hidden.x=gate.x-395;fog.tick=50;fog.brain.Defense(fog,1);
+        CombatChecks.Verify(gate.intruder==hidden && CombatChecks.Guards(fog,gate)==1,"dispatch for visible attacker");
+        hidden.x=gate.x-450;fog.tick++;fog.brain.Defense(fog,1);
+        CombatChecks.Verify(gate.intruder==null && CombatChecks.Guards(fog,gate)==0,"release on lost sight before next scheduled scan");
+
+        Battle orders=new Battle(0,4,2);Fighter tower=orders.units[1];Fighter foe=orders.Hero(1,0);
+        Fighter mage=orders.Support(0);Fighter response=orders.Hero(0,3);
+        foe.x=tower.x;foe.y=tower.y-150;response.x=tower.x;response.y=tower.y+700;
+        mage.x=tower.x;mage.y=tower.y+600;orders.Rally(1920,1813);orders.tick=25;orders.brain.Defense(orders,0);
+        CombatChecks.Verify(response.post==tower && mage.hunt==0 && mage.post==null,"keep called river support when another defender can rotate");
+        orders.me.x=tower.x;orders.me.y=tower.y;orders.tick=50;orders.brain.Defense(orders,0);
+        CombatChecks.Verify(CombatChecks.Guards(orders,tower)==0,"count player defending an isolated tower");
+        orders.MarkTarget(foe.x,foe.y,true);orders.me.y+=600;orders.tick=75;orders.brain.Defense(orders,0);
+        CombatChecks.Verify(response.joining && response.post==null && mage.joining && mage.post==null,"preserve focus at a lane tower");
+        Fighter core=orders.units[0];foe.x=core.x;foe.y=core.y-125;orders.tick=100;orders.brain.Defense(orders,0);
+        CombatChecks.Verify(core.intruder==null,"ignore an invulnerable core");
+        for(int k=1;k<=3;k++){orders.units[k].life=0;}
+        orders.tick=124;orders.Step();
+        CombatChecks.Verify(CombatChecks.Guards(orders,core)==2 && core.intruder==foe,"reinforce exposed core");
+        Battle easy=new Battle(0,1,2);easy.difficulty=0;easy.me.x=easy.units[5].x;easy.me.y=easy.units[5].y;easy.tick=24;easy.Step();
+        CombatChecks.Verify(easy.units[5].intruder==null && CombatChecks.Guards(easy,easy.units[5])==0,"keep beginner tactics");
+        Console.WriteLine("split defense, waves, vision, orders and exposed core failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void OnApproach(Fighter u,Fighter tower,int gap){
+        u.x=tower.x+gap*0.8;u.y=tower.y-gap*0.6;
+    }
+    static bool AimingAt(Battle g,Fighter source,Fighter target){
+        for(int i=0;i<g.fx.Count;i++){
+            Ripple e=g.fx[i];if(e.tag==0 && e.source==source && e.target==target){return true;}
+        }
+        return false;
+    }
+    static void SiegeShot(Battle g,Fighter source,Fighter fort,int flight){
+        Ripple shot=new Ripple(0,source.side,source.x,source.y,fort.x,fort.y,flight,41);
+        shot.source=source;shot.target=fort;g.fx.Add(shot);
+    }
+    static void BreachChecks(){
+        for(int side=0;side<2;side++){
+            Battle g=new Battle(0,3,3);g.SetTempo(side+1);g.Stop();
+            Fighter core=g.units[4*(1-side)];Fighter bot=g.Support(side);
+            Fighter pawn=g.units[g.troopStart+9*side];int sign=side==0?-1:1;
+            g.tick=g.TideTime();g.crownKill=g.SiegeTime();g.crownSpawn=g.SiegeTime();g.crownSide=1-side;
+            int loss=g.CoreErosion();
+            g.Hit(bot,core,55);
+            CombatChecks.Verify(g.TideSeconds(core)==0 && g.heroLoss[core.side]==0,"locked cores have no loss or timer");
+            for(int j=1;j<=3;j++){g.units[4*core.side+j].life=0;}
+            g.tick--;CombatChecks.Verify(g.TideSeconds(core)==0,"no timer before first tide pulse");
+            CombatChecks.OnApproach(pawn,core,sign*138);CombatChecks.OnApproach(bot,core,sign*360);
+            bot.spell=500;g.Step();
+            CombatChecks.Verify(g.TideSeconds(core)==74 && g.tideLoss[core.side]==loss,"first tick counts once");
+            CombatChecks.Verify(bot.plan==15 && bot.pushFort==core && bot.Distance(core.x,core.y)<360,"follow cover towards exposed core");
+            pawn.life=0;g.Step();
+            CombatChecks.Verify(bot.pushFort==null,"drop short approach as soon as cover dies");
+            g.Hit(bot,core,core.life-loss-1);
+            CombatChecks.Verify(g.TideSeconds(core)==2,"partial final tide pulse rounds up");
+            g.tick+=48;g.Step();
+            CombatChecks.Verify(g.TideSeconds(core)==1 && core.life==1,"one hp means one pulse left");
+            CombatChecks.OnApproach(bot,core,sign*50);bot.cast=0;bot.reload=0;g.Step();
+            CombatChecks.Verify(bot.plan==14 && CombatChecks.AimingAt(g,bot,core),"finish within reach after losing cover");
+            if(side==0){g.Hit(bot,core,300);}else{g.tick+=48;g.Step();}
+            CombatChecks.Verify(g.TideSeconds(core)==0 && g.heroLoss[core.side]+g.tideLoss[core.side]==core.cap &&
+                g.finisher==(side==0?bot:g.units[4*side]) && g.tideLoss[core.side]==2*loss+side,"last hit and loss exclude overkill");
+        }
+        Console.WriteLine("breach, core countdown and damage breakdown failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void PushChecks(){
+        Battle g=new Battle(0,5,5);g.SetTempo(1);
+        Fighter tower=g.units[7];Fighter pawn=g.units[g.troopStart+6];
+        Fighter front=g.Hero(0,1);Fighter mage=g.Support(0);Fighter rival=g.Hero(1,0);
+        CombatChecks.OnApproach(pawn,tower,-95);
+        CombatChecks.OnApproach(front,tower,-320);
+        CombatChecks.OnApproach(mage,tower,-480);
+        rival.life=0;rival.respawn=500;
+        g.tick=g.SiegeTime()-10;g.brain.Advance(g,0);
+        CombatChecks.Verify(g.brain.Push(g,front)==null,"no early rotation");
+        g.tick=g.SiegeTime()-1;g.Step();
+        CombatChecks.Verify(g.brain.AllyPush(g)==tower && front.plan==15 && mage.plan==15,"two allies rotate to a shared tower");
+        g.ping=100;
+        CombatChecks.Verify(g.brain.Push(g,mage)==null && g.brain.Push(g,front)==tower,"respect camp rally");
+        front.joining=true;CombatChecks.Verify(g.brain.Push(g,front)==null,"respect focus");
+        front.joining=false;front.post=g.units[1];CombatChecks.Verify(g.brain.Push(g,front)==null,"keep defenders");
+        front.post=null;front.rescue=mage;CombatChecks.Verify(g.brain.Push(g,front)==null,"keep rescue");
+        front.rescue=null;front.marked=1;CombatChecks.Verify(g.brain.Push(g,front)==null,"avoid tower mark");
+        front.marked=0;front.retreat=true;CombatChecks.Verify(g.brain.Push(g,front)==null,"respect withdrawal");
+        front.retreat=false;CombatChecks.OnApproach(front,tower,-170);
+        pawn.life=0;CombatChecks.Verify(g.brain.Push(g,front)==null,"lost cover at tower");
+        pawn.life=pawn.cap;CombatChecks.Verify(g.brain.Push(g,front)==tower,"wave returns");
+        rival.life=rival.cap;g.tick+=10;g.brain.Advance(g,0);
+        CombatChecks.Verify(g.brain.AllyPush(g)==null && g.brain.Push(g,front)==null,"release objective on equal numbers");
+        rival.life=0;g.brain.Advance(g,0);tower.life=0;
+        CombatChecks.Verify(g.brain.Push(g,front)==null && g.brain.AllyPush(g)==null,"no ruined tower marker");
+        Console.WriteLine("team push, cover, orders and target release failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void CrownEscortChecks(){
+        for(int side=0;side<2;side++){
+            Battle g=new Battle(0,3,3);g.SetTempo(1);g.tick=g.SiegeTime()-1;g.Step();
+            Fighter fort=g.units[4*(1-side)+3];Fighter mate=g.Support(side);
+            Fighter wave=g.units[g.troopStart+side*9+6];Fighter block=g.units[g.troopStart+(1-side)*9+6];
+            int sign=side==0?-1:1;
+            CombatChecks.OnApproach(wave,fort,sign*1000);
+            CombatChecks.OnApproach(mate,fort,sign*1090);
+            CombatChecks.OnApproach(block,fort,sign*946);
+            mate.spell=500;mate.reload=0;mate.cast=0;
+            g.brain.Advance(g,side);
+            CombatChecks.Verify(g.brain.Push(g,mate)==null,"no early three-player formation");
+            g.Hit(g.Hero(side,0),g.CampUnit(0),9999);g.tick+=9;g.Step();
+            CombatChecks.Verify(mate.plan==16 && mate.pushFort==fort && CombatChecks.AimingAt(g,mate,block),"escort clears a visible blocker");
+            CombatChecks.Verify(g.brain.AllyWave(g,g.brain.AllyPush(g))==(side==0?wave:null),"only allied escorts on radar");
+            CombatChecks.Verify(g.SiegeBonus(fort)==0 && g.crownBotStrikes==0,"escorting outside the tower grants no bonus");
+            mate.marked=50;CombatChecks.Verify(g.brain.Push(g,mate)==null,"marked hero cannot escort");mate.marked=0;
+            mate.post=g.units[side*4+2];CombatChecks.Verify(g.brain.Push(g,mate)==null,"do not pull defenders to the wave");mate.post=null;
+            if(side==0){
+                g.Rally(g.CampUnit(1).x,g.CampUnit(1).y);
+                CombatChecks.Verify(g.brain.Push(g,mate)==null,"G supersedes escort");g.Rally(g.CampUnit(1).x,g.CampUnit(1).y);
+            }
+            wave.life=0;CombatChecks.Verify(g.brain.Push(g,mate)==null && g.brain.AllyPush(g)==null,"drop destroyed wave immediately");
+            wave.life=wave.cap;CombatChecks.OnApproach(wave,fort,sign*190);CombatChecks.OnApproach(mate,fort,sign*140);
+            CombatChecks.Verify(g.brain.Escort(g,side,fort)==null && g.brain.Push(g,mate)==fort,"cover switches escort to siege");
+            CombatChecks.SiegeShot(g,mate,fort,1);g.Step();
+            CombatChecks.Verify(g.crownBotStrikes==1 && g.crownStrikes==1,"count actual boosted hero impacts once");
+            g.crownTime=1;g.Step();
+            CombatChecks.Verify(g.brain.Push(g,mate)==null && g.brain.AllyPush(g)==null,"expiry cancels escort before next refresh");
+            CombatChecks.OnApproach(wave,fort,sign*1000);CombatChecks.OnApproach(mate,fort,sign*1090);
+            g.tick=g.TideTime()-3010;g.brain.Advance(g,side);
+            CombatChecks.Verify(g.brain.Push(g,mate)==null,"wait until the last minute before tide");
+            g.tick+=10;g.crownSide=1-side;g.brain.Advance(g,side);
+            CombatChecks.Verify(g.brain.Push(g,mate)==fort && g.brain.Escort(g,side,fort)==wave &&
+                g.SiegeBonus(fort)==0,"either side can escort the final wave without a free bonus");
+            CombatChecks.OnApproach(wave,fort,sign*190);
+            CombatChecks.Verify(g.SiegeBonus(fort)==50 && g.brain.Escort(g,side,fort)==null,"late escort keeps ordinary siege damage");
+            g.crownKill=0;g.brain.Advance(g,side);
+            CombatChecks.Verify(g.brain.Push(g,mate)==null,"do not abandon an unresolved crown fight");
+        }
+        Battle small=new Battle(0,2,2);small.SetTempo(1);small.tick=small.SiegeTime();
+        small.crownSide=0;small.crownTime=3000;
+        CombatChecks.OnApproach(small.Support(0),small.units[7],-490);
+        CombatChecks.OnApproach(small.units[small.troopStart+6],small.units[7],-420);
+        small.brain.Advance(small,0);
+        CombatChecks.Verify(small.brain.Push(small,small.Support(0))==null,"small teams keep lane assignments");
+        Console.WriteLine("crown escort, interception, handoff and expiry failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void CrownChecks(){
+        Battle fast=new Battle(0,3,3);fast.tick=fast.TideTime();fast.Step();
+        CombatChecks.Verify(!fast.CampUnit(0).crowned && fast.crownSpawn==0,"fast pools unchanged");
+        Battle wait=new Battle(0,2,2);wait.SetTempo(2);Fighter crab=wait.CampUnit(0);
+        wait.tick=wait.SiegeTime()-1;wait.Hit(wait.me,crab,100);wait.Step();
+        CombatChecks.Verify(!crab.crowned && crab.life<570,"unfinished fight survives crown deadline");
+        wait.Hit(wait.me,crab,999);crab.respawn=2;wait.Step();
+        CombatChecks.Verify(!crab.crowned && crab.life==0 && wait.fury[0]>0,"dead camp retains normal reward and timer");
+        wait.Step();
+        CombatChecks.Verify(crab.crowned && crab.life==1520 && wait.CampUnit(1).cap==570,"next spawn upgrades only the upper pool");
+        for(int side=0;side<2;side++){
+            Battle g=new Battle(0,5,5);g.SetTempo(1);g.Stop();
+            Fighter boss=g.CampUnit(0);Fighter ally=g.Hero(0,1);Fighter rival=g.Hero(1,0);
+            ally.x=boss.x-820;ally.y=boss.y;rival.x=boss.x+820;rival.y=boss.y;
+            g.tick=g.SiegeTime()-2;g.Step();
+            CombatChecks.Verify(!boss.crowned,"normal shell until siege time");g.Step();
+            CombatChecks.Verify(boss.crowned && boss.life==2180 && ally.hunt==0 && rival.hunt==0,"both teams contest public spawn");
+            g.Rally(boss.x,boss.y);
+            CombatChecks.Verify(g.Support(0).hunt==0 && g.signal==0,"G directs support to the crown");
+            g.me.x=boss.x-174;g.me.y=boss.y;g.Hit(g.me,boss,1200);g.Step();
+            int zones=0;
+            for(int j=0;j<g.fx.Count;j++){
+                Ripple e=g.fx[j];
+                if(e.source==boss && e.tag==4 && ((e.radius==112 && e.time==43) || (e.radius==145 && e.time==78))){zones++;}
+            }
+            CombatChecks.Verify(zones==2,"two separate warnings at half health");
+            Fighter winner=g.Hero(side,0);g.Hit(winner,boss,5000);g.Hit(g.Hero(1-side,0),boss,5000);
+            CombatChecks.Verify(g.crownSide==side && g.crownTime==3000 && g.fury[side]==0 && g.claims[side]==1 &&
+                g.signal==-1 && ally.hunt==-1 && rival.hunt==-1 && g.keeper[0]==side,"last hit, no double credit, order release");
+            Fighter fort=g.units[(1-side)*4+3];Fighter core=g.units[(1-side)*4];
+            Fighter pawn=g.units[g.troopStart+side*9+6];
+            CombatChecks.Verify(g.SiegeBonus(fort)==0,"crown requires wave cover");
+            CombatChecks.OnApproach(pawn,fort,70);
+            CombatChecks.Verify(g.SiegeBonus(fort)==125,"crowned team tower bonus");
+            CombatChecks.OnApproach(pawn,core,70);
+            CombatChecks.Verify(g.SiegeBonus(core)==0,"crown cannot break a lock");
+            for(int t=1;t<=3;t++){g.units[(1-side)*4+t].life=0;}
+            g.tick=g.TideTime()-1;CombatChecks.SiegeShot(g,pawn,core,1);g.Step();
+            CombatChecks.Verify(core.cap-core.life==g.CoreErosion()+112 && g.crownStrikes==1,"only basic attack gains 175 percent");
+            g.crownTime=1;boss.respawn=1;CombatChecks.SiegeShot(g,pawn,core,1);int hp=core.life;g.Step();
+            CombatChecks.Verify(hp-core.life==82 && !boss.crowned && boss.cap==570 && boss.damage==31 && boss.reach==235,"expiry during flight, ordinary shell returns");
+            g.Step();CombatChecks.Verify(!boss.crowned && g.crownStrikes==1,"one crown per game");
+        }
+        Battle live=new Battle(0,3,3);live.SetTempo(1);live.tape=new MatchTape(live);
+        live.tick=live.SiegeTime()-1;live.Step();live.Rally(1920,1813);CombatChecks.Run(live,125);
+        Battle copy=live.tape.Restart();copy.tick=copy.SiegeTime()-1;
+        while(copy.tick<live.tick){live.tape.Next(copy);}
+        CombatChecks.Verify(copy.crownSpawn==live.crownSpawn && copy.ping==live.ping && copy.Support(0).x==live.Support(0).x,"crown and rally replay");
+        Console.WriteLine("crown contest, telegraphs, expiry and replay failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void EscortChecks(){
+        for(int tempo=0;tempo<3;tempo++){
+            Battle g=new Battle(0,1,1);g.SetTempo(tempo);g.Stop();
+            Fighter fort=g.units[7];Fighter core=g.units[4];
+            Fighter pawn=g.units[g.troopStart+6];Fighter bow=g.units[g.troopStart+8];
+            g.tick=g.SiegeTime()-1;
+            pawn.x=fort.x-fort.reach;pawn.y=fort.y;
+            CombatChecks.Verify(g.SiegeBonus(fort)==0,"no early siege");
+            CombatChecks.SiegeShot(g,g.me,fort,1);g.Step();
+            CombatChecks.Verify(fort.cap-fort.life==(tempo==0?41:61),"tower multiplier at impact, normal fast towers");
+            pawn.x=fort.x-fort.reach-1;pawn.y=fort.y;
+            CombatChecks.Verify(g.SiegeBonus(fort)==0,"outside range");
+            pawn.x=core.x-80;pawn.y=core.y;
+            CombatChecks.Verify(g.SiegeBonus(core)==0,"locked core");
+            for(int i=5;i<8;i++){g.units[i].life=0;}
+            CombatChecks.Verify(g.SiegeBonus(core)==100,"exposed core and live wave");
+            CombatChecks.SiegeShot(g,bow,core,1);
+            CombatChecks.SiegeShot(g,g.me,core,2);
+            g.Step();
+            CombatChecks.Verify(core.cap-core.life==82,"ranged troop benefits");
+            pawn.life=0;g.Step();
+            CombatChecks.Verify(core.cap-core.life==123 && g.SiegeBonus(core)==0,"last attacker removed during flight");
+            bow.x=core.x-75;bow.y=core.y;
+            g.tick=g.TideTime()-1;int prior=core.life;g.Step();
+            CombatChecks.Verify(prior-core.life==24*g.season,"tide erosion unaffected");
+        }
+        Battle finish=new Battle(0,1,1);finish.tick=finish.SiegeTime();finish.Stop();
+        Fighter home=finish.units[0];Fighter enemy=finish.Hero(1,0);
+        for(int i=1;i<=3;i++){finish.units[i].life=0;}
+        CombatChecks.OnApproach(finish.units[finish.troopStart+9],home,88);
+        CombatChecks.OnApproach(enemy,home,134);
+        CombatChecks.OnApproach(finish.me,home,145);
+        finish.Step();
+        CombatChecks.Verify(enemy.plan==14 && CombatChecks.AimingAt(finish,enemy,home),"covered bot focuses exposed core");
+        Console.WriteLine("siege timing, tower and core damage, clearing waves and finishing failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void SiegeChecks(){
+        Battle wave=new Battle(0,1,1);Fighter tower=wave.units[3];Fighter bot=wave.Hero(1,0);
+        Fighter first=wave.units[wave.troopStart+9];Fighter next=wave.units[wave.troopStart+10];
+        CombatChecks.OnApproach(first,tower,60);CombatChecks.OnApproach(bot,tower,150);
+        first.life=tower.damage;
+        CombatChecks.Verify(!wave.brain.WaveCover(wave,tower),"last minion too weak to tank another shot");
+        first.life=tower.damage+1;
+        CombatChecks.Verify(wave.brain.WaveCover(wave,tower),"lone healthy screen survives the next shot");
+        first.life=tower.damage;wave.Step();
+        CombatChecks.Verify(CombatChecks.AimingAt(wave,tower,first) && bot.plan==8 && tower.Distance(bot.x,bot.y)>150,"back out before lethal tower shot hits the front minion");
+        CombatChecks.OnApproach(next,tower,105);next.life=25;
+        CombatChecks.Verify(!wave.brain.WaveCover(wave,tower),"doomed minion cannot count as second screen");
+        first.life=tower.damage+10;
+        CombatChecks.Verify(wave.brain.WaveCover(wave,tower),"two surviving minions cover the approach");
+        Fighter blocker=wave.units[wave.troopStart];CombatChecks.OnApproach(blocker,tower,195);
+        wave.Step();
+        CombatChecks.Verify(bot.plan==13 && CombatChecks.AimingAt(wave,bot,tower) && !CombatChecks.AimingAt(wave,bot,blocker),"covered bot attacks tower instead of closer minion");
+        Battle road=new Battle(0,1,1,3);Fighter rim=road.units[3];Fighter blade=road.Hero(1,0);
+        CombatChecks.OnApproach(blade,rim,235);Fighter far=road.units[road.troopStart];
+        CombatChecks.OnApproach(far,rim,-235);
+        CombatChecks.Verify(road.Spotted(1,far) && road.brain.Blocker(road,blade,rim)==null,"do not cut across tower to farm the opposite side");
+        Fighter near=road.units[road.troopStart+1];CombatChecks.OnApproach(near,rim,305);blade.spell=100;
+        road.Step();
+        CombatChecks.Verify(blade.plan==8 && CombatChecks.AimingAt(road,blade,near),"clear accessible blocker while waiting");
+        Battle finish=new Battle(0,1,1);Fighter broken=finish.units[3];Fighter archer=finish.Hero(1,0);
+        CombatChecks.OnApproach(archer,broken,155);broken.life=archer.damage;
+        finish.Step();CombatChecks.Verify(archer.plan==13 && CombatChecks.AimingAt(finish,archer,broken),"finish a one-hit tower without waiting");
+        CombatChecks.Run(finish,18);CombatChecks.Verify(broken.life==0,"complete the finish");
+        Battle late=new Battle(0,1,1);Fighter fort=late.units[3];Fighter hurt=late.Hero(1,0);
+        CombatChecks.OnApproach(hurt,fort,150);hurt.life=hurt.cap/3;hurt.shieldCD=50;late.tick=10500;
+        late.Step();CombatChecks.Verify(hurt.plan==8 && !CombatChecks.AimingAt(late,hurt,fort),"low health still matters in late game");
+        Battle duel=new Battle(0,1,1);Fighter post=duel.units[3];Fighter ranged=duel.Hero(1,0);
+        CombatChecks.OnApproach(ranged,post,235);CombatChecks.OnApproach(duel.me,post,85);
+        duel.Step();CombatChecks.Verify(ranged.plan==1 && CombatChecks.AimingAt(duel,ranged,duel.me) && !CombatChecks.AimingAt(duel,post,ranged),"trade outside tower range");
+        Battle kite=new Battle(0,1,1,3);Fighter keep=kite.units[3];Fighter melee=kite.Hero(1,0);
+        CombatChecks.OnApproach(melee,keep,235);CombatChecks.OnApproach(kite.me,keep,85);
+        melee.ultimateCD=100;melee.spell=100;
+        kite.Step();CombatChecks.Verify(melee.plan==2 && keep.Distance(melee.x,melee.y)>235 && melee.dash==0,"back away from a defender who outranges the attacker");
+        CombatChecks.Run(kite,20);
+        CombatChecks.Verify(melee.plan==8 && melee.Distance(kite.me.x,kite.me.y)>kite.me.reach && melee.walk==0,"hold outside defender range instead of stepping back into fire");
+        Battle punish=new Battle(0,1,1,3);punish.OpenSkills();Fighter pad=punish.units[3];Fighter assassin=punish.Hero(1,0);
+        CombatChecks.OnApproach(assassin,pad,235);CombatChecks.OnApproach(punish.me,pad,85);
+        punish.Step();CombatChecks.Verify(assassin.plan==1 && assassin.ultimateCD>0 && assassin.dash==0,"answer a visible windup from the safe side with a ready ultimate");
+        Battle easy=new Battle(0,1,1);easy.difficulty=0;Fighter rookie=easy.Hero(1,0);Fighter gate=easy.units[3];
+        CombatChecks.OnApproach(rookie,gate,150);easy.Step();
+        CombatChecks.Verify(rookie.plan==0 && CombatChecks.AimingAt(easy,rookie,gate),"preserve beginner direct push");
+        Console.WriteLine("siege cover, lethal shots, blockers, safe trades and finishes failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void PotionChecks(){
+        Battle g=new Battle(0,1,2);g.difficulty=2;g.FullLoadout();
+        Fighter bot=g.Hero(1,0);bot.purse=100;
+        g.tick=49;g.Step();
+        CombatChecks.Verify(bot.potions[0]==1 && bot.purse==58,"buy healing tonic after full loadout");
+        bot.life=bot.cap/2;bot.x=g.units[4].x-500;bot.y=g.units[4].y;bot.shieldCD=80;
+        g.tick=59;int before=bot.life;g.Step();
+        CombatChecks.Verify(bot.life==before+145 && bot.potions[0]==0 && bot.potionCD==400,"drink healing tonic while wounded");
+        CombatChecks.Verify(g.fx.Count==0 && g.mix.gain[6]==0 && g.me.potionCD==0,"unseen enemy drink gives no cue or player cooldown");
+        bot.potions[1]=1;bot.life=bot.cap/6;
+        CombatChecks.Run(g,10);
+        CombatChecks.Verify(bot.potionCD==390 && bot.potions[1]==1 && bot.haste==0 && bot.retreat,"red tonic locks speed tonic during retreat");
+        bot.potionCD=1;bot.retreat=false;bot.x=g.units[4].x-500;g.tick=79;g.Step();
+        CombatChecks.Verify(bot.retreat && bot.plan==4 && bot.haste==250 && bot.potions[1]==0,"low health triggers a real accelerated retreat");
+        bot.potionCD=0;bot.potions[1]=1;g.tick=89;g.Step();
+        CombatChecks.Verify(bot.haste==249 && bot.potions[1]==1,"preserve speed tonic while hasted");
+        bot.potionCD=4;g.Hit(g.me,bot,9999);CombatChecks.Run(g,4);
+        CombatChecks.Verify(bot.life==0 && bot.potionCD==0 && bot.potions[1]==1,"cooldowns advance while dead");
+        Battle safe=new Battle(0,2,1);safe.FullLoadout();Fighter ally=safe.Hero(0,1);
+        ally.life=ally.cap/2;ally.potions[0]=1;ally.x=safe.units[0].x;ally.y=safe.units[0].y;ally.shieldCD=100;
+        safe.tick=9;safe.Step();
+        CombatChecks.Verify(ally.potions[0]==1 && ally.potionCD==0,"save medicine while recovering at home");
+        Battle fight=new Battle(0,1,1);fight.FullLoadout();Fighter enemy=fight.Hero(1,0);
+        fight.me.x=2330;fight.me.y=2272;fight.me.reload=80;enemy.x=2510;enemy.y=2272;
+        enemy.life=enemy.cap/2;enemy.potions[0]=1;enemy.shieldCD=100;enemy.spell=100;enemy.ultimateCD=100;enemy.reload=90;
+        fight.tick=9;fight.Step();
+        CombatChecks.Verify(enemy.barrier==140 && enemy.potions[0]==1 && enemy.potionCD==0,"protect team before consuming a personal heal");
+        CombatChecks.Run(fight,10);bool shown=false;
+        for(int i=0;i<fight.fx.Count;i++){Ripple e=fight.fx[i];if(e.tonic && e.healing==145 && e.side==1){shown=true;}}
+        CombatChecks.Verify(shown && enemy.potions[0]==0 && enemy.healing==0,"visible potion reports actual recovery without skill healing credit");
+        Battle aid=new Battle(0,1,1);aid.FullLoadout();Fighter runner=aid.Hero(1,0);Fighter tower=aid.units[7];
+        aid.me.x=tower.x-100;aid.me.y=tower.y;runner.potions[1]=1;aid.tick=49;aid.Step();
+        CombatChecks.Verify(runner.post==tower && runner.plan==5 && runner.haste==250,"healthy bot rushes to threatened distant tower");
+        Battle limit=new Battle(0,1,1);limit.FullLoadout();limit.difficulty=2;Fighter buyer=limit.Hero(1,0);buyer.purse=500;
+        for(int i=1;i<=7;i++){limit.tick=i*50-1;limit.Step();}
+        CombatChecks.Verify(buyer.potions[0]==3 && buyer.potions[1]==3 && buyer.purse==281,"both stocks capped with exact costs");
+        Battle novice=new Battle(0,2,1);novice.FullLoadout();novice.difficulty=0;novice.tick=499;novice.Step();
+        Fighter rookie=novice.Hero(0,1);
+        CombatChecks.Verify(rookie.purse==128 && rookie.potions[0]==0 && rookie.potions[1]==0,"beginner allies never pay for unused tonics");
+        novice.difficulty=0;rookie.potions[0]=1;rookie.life=rookie.cap/2;rookie.x=2300;rookie.y=2272;novice.tick=509;novice.Step();
+        CombatChecks.Verify(rookie.potions[0]==1,"beginner AI leaves tonics unused");
+        Console.WriteLine("bot economy, tonic timing and beginner restraint failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void ExpeditionChecks(){
+        for(int id=0;id<15;id++){
+            for(int enemy=0;enemy<15;enemy++){
+                Battle g=CombatChecks.Duel(id,enemy,75);Fighter rival=g.Hero(1,0);
+                CombatChecks.Verify(g.me.heroId==id && rival.heroId==enemy && g.rules.Trait(g.me)!="","identity and specialty");
+                for(int slot=0;slot<4;slot++){
+                    CombatChecks.Verify(g.duration[slot]>0 && g.rules.Tip(g.me,slot)!="","skill data");
+                    g.Cast(slot,rival.x,rival.y);CombatChecks.Run(g,9);
+                }
+                CombatChecks.Run(g,45);
+                CombatChecks.Verify(g.me.dealt>0 && g.me.life<=g.me.cap,"complete kit against every opponent");
+            }
+        }
+        Battle frost=CombatChecks.Duel(7,1,100);frost.me.reload=0;CombatChecks.Run(frost,13);
+        CombatChecks.Verify(frost.Hero(1,0).slow>0,"frost arrow");
+        Battle bastion=CombatChecks.Duel(8,1,100);bastion.Cast(1,2400,2272);
+        CombatChecks.Verify(bastion.me.barrier==52,"bastion ward");
+        Battle well=CombatChecks.Duel(9,1,70);well.me.life=210;well.Cast(0,2460,2272);CombatChecks.Run(well,18);
+        CombatChecks.Verify(well.me.life==258 && well.Hero(1,0).tideTime==0,"star spring heals without mark");
+        Battle coral=CombatChecks.Duel(10,1,70);coral.me.life=210;coral.Cast(0,2470,2272);
+        CombatChecks.Verify(coral.me.life==210+coral.me.dealt*2/5,"coral drain");
+        Battle spear=CombatChecks.Duel(11,1,70);spear.Cast(0,2470,2272);CombatChecks.Run(spear,21);
+        int q=spear.rules.Q(spear.me);
+        CombatChecks.Verify(spear.me.dealt==q+2*(q*55/100)+spear.Hero(1,0).cap/20,"one armor break per target");
+        Battle gun=CombatChecks.Duel(12,1,100);gun.cd[0]=100;gun.Cast(1,2400,2272);CombatChecks.Run(gun,15);
+        CombatChecks.Verify(gun.cd[0]==67,"rapid hit reduces cooldown");
+        Battle grove=CombatChecks.Duel(13,1,90);grove.me.life=100;grove.Cast(3,2450,2272);CombatChecks.Run(grove,16);
+        CombatChecks.Verify(grove.me.life==132+grove.rules.Pulse(grove.me),"grove triage");
+        Battle falcon=CombatChecks.Duel(14,1,210);falcon.Cast(2,2585,2272);CombatChecks.Run(falcon,20);
+        CombatChecks.Verify(falcon.me.dealt==falcon.me.damage+40 && falcon.me.window==0,"dash ambush spent once");
+        for(int i=0;i<3;i++){
+            Battle longGame=new Battle(9);longGame.SetTempo(1);longGame.FullLoadout();
+            longGame.gold=119;longGame.Imprint(longGame.me,i);
+            CombatChecks.Verify(longGame.me.imprint<0 && longGame.gold==119,"cannot overspend on engraving");
+            longGame.gold=250;longGame.Imprint(longGame.me,i);longGame.Imprint(longGame.me,(i+1)%3);
+            CombatChecks.Verify(longGame.me.imprint==i && longGame.gold==130,"one permanent engraving");
+            Fighter crab=longGame.CampUnit(0);longGame.Hit(longGame.me,crab,9000);
+            CombatChecks.Verify(longGame.lookout[0]==2000 && longGame.Sees(0,crab.x,crab.y) && !longGame.Sees(1,crab.x,crab.y),"camp vision belongs to victor");
+            longGame.lookout[0]=1;longGame.Step();
+            CombatChecks.Verify(!longGame.Sees(0,crab.x,crab.y) && longGame.TideTime()==36000,"camp sight expires");
+        }
+        Console.WriteLine("225 matchups, eight specializations, river vision and engraving failures="+Convert.ToString(CombatChecks.errors));
+    }
+    static void ReplayChecks(){
+        int[] picks=new int[]{0,9,10,11,12,0,13,14,15,1};
+        Battle live=new Battle(7,5,5,4,picks);live.difficulty=2;
+        live.tape=new MatchTape(live);
+        live.Buy(7);live.Drink(0);live.Scout(880,3700);live.Rally(1920,1813);
+        live.Stop();live.RecallHome();live.Move(1900,1813);
+        live.Cast(2,1000,3650);CombatChecks.Run(live,4);live.Cast(0,1200,3600);
+        while(live.result==0 && live.tick<26000){
+            MatchScript.Play(live,3);live.Step();
+        }
+        CombatChecks.Verify(live.result!=0,"mixed roster finishes");
+        for(int run=0;run<2;run++){
+            Battle review=live.tape.Restart();
+            while(review.result==0 && review.tick<live.tick){live.tape.Next(review);}
+            CombatChecks.Verify(review.result==live.result && review.tick==live.tick && review.blue==live.blue && review.red==live.red
+                && review.gold==live.gold && review.units.Count==live.units.Count && review.tape==null,"replay clock, result and economy");
+            for(int i=0;i<review.units.Count && i<live.units.Count;i++){
+                Fighter a=live.units[i];Fighter b=review.units[i];
+                CombatChecks.Verify(a.heroId==b.heroId && a.x==b.x && a.y==b.y && a.life==b.life && a.dealt==b.dealt && a.healing==b.healing,"replay unit state");
+                if(a.role==2){CombatChecks.Verify(a.fall.pose.tick==b.fall.pose.tick && a.fall.dx==b.fall.dx && a.returned==b.returned,"replay death pose and respawn clock");}
+            }
+        }
+        Battle training=new Battle(14,2,5,9,picks);training.SetTempo(2);training.FullLoadout();training.tape=new MatchTape(training);
+        training.Imprint(training.me,2);training.Activate(training.me,1,0,0);training.Step();
+        Battle copy=training.tape.Restart();training.tape.Next(copy);
+        CombatChecks.Verify(copy.me.imprint==2 && copy.me.barrier==training.me.barrier && copy.tempo==2 && copy.practice && copy.redSize==5,"asymmetric practice replay");
+        Console.WriteLine("mixed team replay twice, practice replay failures="+Convert.ToString(CombatChecks.errors));
+    }
+    public static int Check(){
+        CombatChecks.FallChecks();
+        CombatChecks.OpeningChecks();
+        CombatChecks.ContactChecks();
+        CombatChecks.TrafficChecks();
+        CombatChecks.InputChecks();
+        CombatChecks.ReplayChecks();
+        CombatChecks.ExpeditionChecks();
+        CombatChecks.PushChecks();
+        CombatChecks.CrownChecks();
+        CombatChecks.CrownEscortChecks();
+        CombatChecks.EscortChecks();
+        CombatChecks.SiegeChecks();
+        CombatChecks.PotionChecks();
+        CombatChecks.DefenseChecks();
+        CombatChecks.FormationChecks();
+        Console.WriteLine("focus angle,spacing,exposure,first windup,lost range");
+        CombatChecks.Verify(FocusSurvey.Run()==0,"focus spacing, cooldown and range in eight directions");
+        CombatChecks.BraceChecks();
+        CombatChecks.RescueChecks();
+        CombatChecks.Orders();
+        CombatChecks.PreviewChecks();
+        CombatChecks.SoundChecks();
+        CombatChecks.TimingChecks();
+        CombatChecks.TelegraphChecks();
+        CombatChecks.MotionChecks();
+        CombatChecks.SiegeVisualChecks();
+        CombatChecks.ConvoyChecks();
+        CombatChecks.BreachChecks();
+        CombatChecks.BatteryChecks();
+        for(int i=0;i<7;i++){
+            Battle g=CombatChecks.Duel(i,i,280);Fighter red=g.Hero(1,0);Fighter blue=g.me;
+            CombatChecks.Verify(blue.cap==red.cap && blue.damage==red.damage && blue.period==red.period && blue.speed==red.speed && blue.reach==red.reach,"same base stats");
+            for(int j=0;j<4;j++){CombatChecks.Verify(g.duration[j]==g.rules.Cool(i,j) && g.rules.Tip(blue,j)!="","cooldown and skill text");}
+            int q=g.rules.Q(blue);int r=g.rules.R(blue);g.FullLoadout();
+            CombatChecks.Verify(g.rules.Q(blue)>q && g.rules.R(blue)>r && g.rules.Q(red)==g.rules.Q(blue),"equipment scaling");
+            g.tick=1049;g.Step();CombatChecks.Verify(blue.level==2 && red.level==2 && blue.cap==red.cap && blue.damage==red.damage,"same growth");
+        }
+        Battle arrow=CombatChecks.Duel(0,1,100);arrow.me.reload=0;arrow.cd[0]=135;CombatChecks.Run(arrow,74);
+        CombatChecks.Verify(arrow.me.dealt==90+arrow.rules.Bonus(arrow.me) && arrow.cd[0]==31 && arrow.me.stacks==0,"third shot reward");
+        Battle tank=CombatChecks.Duel(1,0,85);tank.Cast(1,0,0);tank.Hit(tank.Hero(1,0),tank.me,30);tank.me.reload=0;CombatChecks.Run(tank,14);
+        CombatChecks.Verify(tank.me.dealt==tank.rules.Shock(tank.me)+tank.me.damage+tank.rules.Bonus(tank.me) && tank.me.window==0,"guard retaliation");
+        Battle water=CombatChecks.Duel(2,1,110);water.Cast(0,2510,2272);water.Cast(3,2510,2272);CombatChecks.Run(water,65);
+        CombatChecks.Verify(water.me.dealt==water.rules.Q(water.me)+3*water.rules.R(water.me)+water.rules.Bonus(water.me) && water.Hero(1,0).tideTime==0,"one mark per storm");
+        Battle knife=CombatChecks.Duel(3,0,75);knife.cd[2]=110;knife.Hero(1,0).life=105;knife.Cast(0,0,0);
+        CombatChecks.Verify(knife.cd[2]==0 && knife.kills==1,"execution and dash reset");
+        Battle king=CombatChecks.Duel(4,1,70);king.Cast(0,2470,2272);CombatChecks.Run(king,21);int spear=king.rules.Q(king.me);
+        CombatChecks.Verify(king.me.dealt==spear+2*(spear*55/100),"three prongs with falloff");
+        Battle gun=CombatChecks.Duel(5,1,150);gun.Cast(0,2550,2272);CombatChecks.Run(gun,22);
+        CombatChecks.Verify(gun.me.dealt==gun.rules.Q(gun.me)*5/4,"direct cannon hit");
+        Battle leaf=CombatChecks.Duel(6,1,150);leaf.me.slow=35;leaf.me.life=leaf.me.cap-25;leaf.Cast(1,0,0);
+        CombatChecks.Verify(leaf.me.healing==25 && leaf.me.slow==0,"no overheal credit");
+        Battle pick=new Battle(0,2,1,3);Fighter bot=pick.Hero(1,0);Fighter low=pick.Hero(0,1);
+        bot.x=2400;bot.y=2272;pick.me.x=2480;pick.me.y=2272;low.x=2550;low.y=2272;low.life=50;
+        pick.brain.Assess(pick,bot,2);CombatChecks.Verify(bot.intent==low,"prioritize a vulnerable carry");
+        low.x=pick.valley.reedsX[0];low.y=pick.valley.reedsY[0];bot.x=low.x-155;bot.y=low.y;
+        pick.brain.Assess(pick,bot,2);CombatChecks.Verify(bot.intent!=low,"lose hidden target immediately");
+        Battle hysteresis=new Battle(0,2,1,3);Fighter hunter=hysteresis.Hero(1,0);Fighter old=hysteresis.me;Fighter alternate=hysteresis.Hero(0,1);
+        hunter.x=2400;hunter.y=2272;old.x=2500;old.y=2272;alternate.x=2520;alternate.y=2272;
+        hunter.intent=old;hunter.rethink=0;hysteresis.tick=20;
+        hysteresis.brain.Assess(hysteresis,hunter,1);
+        CombatChecks.Verify(hunter.intent==old,"target commitment keeps close target");
+        alternate.life=20;hunter.rethink=0;hysteresis.brain.Assess(hysteresis,hunter,1);
+        CombatChecks.Verify(hunter.intent==alternate,"target commitment releases for decisive target");
+        Battle peel=CombatChecks.Duel(1,0,105);Fighter archer=peel.Hero(1,0);archer.cast=0;archer.reload=18;archer.spell=45;archer.ultimateCD=100;peel.Step();
+        CombatChecks.Verify(archer.x>2505 && archer.plan==2,"kite between attacks");
+        Battle dive=CombatChecks.Duel(0,3,195);Fighter blade=dive.Hero(1,0);Fighter tower=dive.units[3];
+        dive.me.x=tower.x;dive.me.y=tower.y;blade.x=tower.x+219;blade.y=tower.y;blade.cast=0;dive.Step();
+        CombatChecks.Verify(blade.dash==0 && blade.plan==8,"wait for a wave outside tower");
+        Battle aggro=CombatChecks.Duel(0,0,100);Fighter guard=aggro.units[3];Fighter raider=aggro.Hero(1,0);
+        aggro.me.x=guard.x+80;aggro.me.y=guard.y;raider.x=guard.x+180;raider.y=guard.y;raider.cast=0;
+        Fighter screen=aggro.units[aggro.troopStart+9];screen.x=guard.x+60;screen.y=guard.y;
+        aggro.Step();CombatChecks.Verify(raider.plan==4 && raider.x>guard.x+180 && raider.reload==0,"avoid provoking tower even with wave");
+        Battle focus=new Battle(0,3,1,3);Fighter mage=focus.Hero(0,2);Fighter mark=focus.Hero(1,0);
+        mage.x=2300;mage.y=2272;mark.x=2580;mark.y=2272;mark.cast=30;
+        focus.MarkTarget(mark.x,mark.y,true);focus.Step();
+        CombatChecks.Verify(mage.plan==9 && (mage.spell>0 || mage.ultimateCD>0) && mage.x==2300 && mage.intent==mark,"cast before entering basic attack range on focus");
+        Battle panic=new Battle(0,3,1,3);Fighter lone=panic.Hero(1,0);lone.x=2400;lone.y=2272;
+        for(int j=0;j<3;j++){Fighter mate=panic.Hero(0,j);mate.x=2210;mate.y=2220+65*j;mate.cast=50;}
+        panic.Step();CombatChecks.Verify(lone.plan==4 && lone.dash==0,"withdraw when outnumbered");
+        Battle warn=CombatChecks.Duel(2,3,200);warn.difficulty=2;Fighter assassin=warn.Hero(1,0);assassin.cast=0;assassin.spell=150;assassin.ultimateCD=150;assassin.escape=7;
+        warn.Storm(warn.me,assassin.x,assassin.y,24,999,89);CombatChecks.Run(warn,24);
+        CombatChecks.Verify(warn.dodges==1 && assassin.life==assassin.cap,"dash out of telegraph");
+        Battle heal=new Battle(0,1,2,6);heal.OpenSkills();Fighter healer=heal.Hero(1,0);Fighter front=heal.Hero(1,1);healer.x=2400;healer.y=2272;front.x=2510;front.y=2272;front.life=200;front.slow=50;
+        heal.me.x=2640;heal.me.y=2272;heal.Step();CombatChecks.Verify(front.slow==0 && healer.healing>=138,"cleanse in danger");
+        Battle pivot=new Battle(0,1,3,3);Fighter near=pivot.Hero(1,0);Fighter help=pivot.Hero(1,1);Fighter far=pivot.Hero(1,2);
+        pivot.me.x=2360;pivot.me.y=2272;near.x=2450;near.y=2272;near.life=140;near.cast=80;help.x=2940;help.y=2272;far.x=2890;far.y=2272;
+        pivot.tick=14;pivot.Step();CombatChecks.Verify(far.plan==6 && help.plan!=6 && far.rescue==near,"dispatch one reinforcement");
+        Battle combo=new Battle(0,2,2,2);combo.OpenSkills();Fighter caster=combo.Hero(1,0);Fighter first=combo.me;Fighter second=combo.Hero(0,1);
+        caster.x=2500;caster.y=2272;first.x=2400;first.y=2272;second.x=2440;second.y=2272;
+        caster.cast=0;caster.spell=0;caster.ultimateCD=0;caster.reload=30;combo.difficulty=2;
+        combo.Step();
+        CombatChecks.Verify(caster.ultimateCD==combo.rules.Cool(caster.style,3) && caster.spell==0,"AI spends high-value ultimate before Q");
+        Battle duelCombo=new Battle(0,1,1,2);duelCombo.OpenSkills();Fighter duelist=duelCombo.Hero(1,0);
+        duelist.x=2500;duelist.y=2272;duelist.cast=0;duelist.spell=0;duelist.ultimateCD=0;duelist.reload=30;duelCombo.difficulty=2;
+        duelCombo.me.x=2400;duelCombo.me.y=2272;duelCombo.me.reload=500;duelCombo.Step();
+        CombatChecks.Verify(duelist.spell==duelCombo.rules.Cool(duelist.style,0) && duelist.ultimateCD==0,"AI preserves ultimate in a routine duel");
+        Console.WriteLine("traits, scaling, vision, target selection, kiting, towers, retreat, dodge and rescue failures="+Convert.ToString(CombatChecks.errors));
+        return CombatChecks.errors;
+    }
+}

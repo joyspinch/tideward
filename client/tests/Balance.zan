@@ -1,0 +1,74 @@
+using System;
+// Fixed-time skirmishes, standard AI on both sides. No player, towers, pearl,
+// minion income or shopping in the test area. Mirror each lineup and distance.
+public class Balance {
+    static string N(int n){return Convert.ToString(n);}
+    static void Fight(int a,int b,int size,int gap,int gear,int spacing,int step){
+        int[] roster=new int[10];
+        for(int j=1;j<size;j++){
+            int count=step==4?15:7;
+            roster[j]=(a+j*step)%count+1;roster[5+j]=(b+j*step)%count+1;
+        }
+        Battle match=new Battle(a,size,size,b,roster);
+        // Use the red slot of a second draft for the first blue AI, even in
+        // old builds which gave their human-controlled slot special stats.
+        Battle mirror=new Battle(b,1,1,a);
+        match.units[match.heroStart]=mirror.Hero(1,0);
+        match.me.life=0;match.pearl=999;
+        while(match.units.Count>match.troopStart){match.units.RemoveAt(match.units.Count-1);}
+        match.OpenSkills(); // Compare full kits with and without equipment.
+        if(gear==1){match.FullLoadout();}
+        for(int side=0;side<2;side++){
+            for(int seat=0;seat<size;seat++){
+                Fighter f=match.Hero(side,seat);f.side=side;f.lane=2;f.marker=8;f.flank=0;
+                f.x=2400+(side*2-1)*gap/2.0;f.y=2272+(seat-(size-1)/2.0)*spacing;f.spell=0;f.purse=0;
+            }
+        }
+        // One life per hero. After a wipe do not count regeneration or a return from spawn.
+        while(match.tick<400 && match.blue<size && match.red<size){
+            match.Step();
+            for(int k=match.heroStart;k<match.campStart;k++){
+                Fighter actor=match.units[k];if(actor.life==0){actor.respawn=0;}
+            }
+        }
+        string row=Balance.N(size)+","+Balance.N(a)+","+Balance.N(b)+","+Balance.N(gap)+","+Balance.N(gear)+","+Balance.N(match.tick);
+        for(int side=0;side<2;side++){
+            int hp=0;int dealt=0;int losses=0;
+            for(int seat=0;seat<size;seat++){
+                Fighter f=match.Hero(side,seat);hp+=f.life*1000/f.cap;dealt+=f.dealt;losses+=f.losses;
+            }
+            row+=","+Balance.N(hp)+","+Balance.N(dealt)+","+Balance.N(losses);
+        }
+        Console.WriteLine(row);
+    }
+    static void Series(int start,int stride,int teamGap,int spacing){
+        Console.WriteLine("size,a,b,gap,gear,ticks,hpA,damageA,deathsA,hpB,damageB,deathsB");
+        for(int a=0;a<7;a++){for(int b=0;b<7;b++){
+            if(a==b){continue;}
+            for(int gear=0;gear<2;gear++){
+                for(int range=0;range<3;range++){Balance.Fight(a,b,1,start+range*stride,gear,spacing,2);}
+                Balance.Fight(a,b,3,teamGap,gear,spacing,2);
+            }
+        }}
+    }
+    public static void Main(){
+        Balance.Series(72,60,144,82);
+        Balance.Series(100,65,184,112);
+        // Different allies and initial spacing for a cross-check across team sizes.
+        Console.WriteLine("size,a,b,gap,gear,ticks,hpA,damageA,deathsA,hpB,damageB,deathsB");
+        for(int a=0;a<7;a++){for(int b=0;b<7;b++){
+            if(a==b){continue;}
+            for(int gear=0;gear<2;gear++){
+                for(int size=2;size<=5;size++){Balance.Fight(a,b,size,150,gear,64,3);}
+            }
+        }}
+        Console.WriteLine("size,a,b,gap,gear,ticks,hpA,damageA,deathsA,hpB,damageB,deathsB");
+        for(int a=0;a<15;a++){for(int b=0;b<15;b++){
+            if(a==b){continue;}
+            for(int gear=0;gear<2;gear++){
+                for(int range=0;range<3;range++){Balance.Fight(a,b,1,72+60*range,gear,82,4);}
+                Balance.Fight(a,b,5,150,gear,64,4);
+            }
+        }}
+    }
+}

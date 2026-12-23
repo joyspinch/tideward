@@ -1,0 +1,168 @@
+using System;
+using Zan.Game.Render3D;
+
+// One combined facial mesh per pose. The two factions share the same geometry.
+// Local X points across the face, Y up and Z out of the socket.
+public class FaceRig {
+    int[] profiles=new int[]{0,-1,-1,1,2,3,4,5,-1,6,7,-1,-1,8,-1};
+    int[] heads=new int[]{1,25,27,31,33,38,40,41,44};
+    double[] tilt=new double[]{0.52,0.67,0.29,0.34,0.49,0.54,0.42,0.73,0.24};
+    double[] opening=new double[]{1.13,0.98,0.81,1.28,1.11,1.04,1.24,0.99,1.16};
+    double[] arch=new double[]{0.35,0.57,0.18,0.46,0.66,0.39,0.82,0.49,0.75};
+    int[] brow=new int[]{0x674354,0x361C48,0x29121B,0x822722,0x154042,0x354270,0x562964,0x50142B,0x243934};
+    double[] smile=new double[]{0.08,0,0,0.29,0.11,-0.08,0.17,0.12,0.28};
+    double[] width=new double[]{2.72,0,0,2.88,2.69,2.59,2.64,2.80,2.94};
+    double[] fullness=new double[]{0.88,0,0,0.85,1.06,0.93,1.01,1.10,0.97};
+    int[] lip=new int[]{0xBD515D,0,0,0xC2553F,0xA64D40,0xB45B69,0xAF415F,0x8B1A41,0x9A463A};
+    int[] gloss=new int[]{0xEC837B,0,0,0xFA9264,0xDD7A55,0xF398A3,0xF17696,0xD04263,0xD87652};
+    public int poses=12;
+    public int Profile(int hero){return this.profiles[hero];}
+    public int Head(int id){return this.heads[id];}
+    // At 50 Hz the downstroke takes 60 ms and reopening takes 120 ms.
+    // Inputs come from the sampled pose, without advancing the simulation RNG.
+    public int Pose(int id,int side,int lane,double tick,double effort,double age,double force,double turn){
+        if(age>=0 && age<9 && force>0.035){
+            if(age<1){return 6;}
+            if(age<4 && force>0.14){return 11;}
+            return age<6?8:6;
+        }
+        if(effort>0.13){return effort>0.62?7:6;}
+        double period=205+id*9+side*11;
+        double time=tick+((id*53+side*89+lane*31)%181);
+        double cycle=Math.Floor(time/period);double phase=time-cycle*period;
+        double t=phase-period+20;
+        if(t>=0 && t<11){return (int)Math.Min(5.0,Math.Min(t*5/3,(11-t)*5/6)+0.5);}
+        if(Math.Abs(turn)>0.07){return turn>0?9:10;}
+        if(phase>47 && phase<72){return ((int)cycle+id+side)%2==0?9:10;}
+        return 0;
+    }
+    float[] surface;
+    int first;
+    int profile;
+    Mesh3D m;
+    public void Fit(int id,Mesh3D head){
+        this.profile=id;this.surface=head.VertexArray();this.first=0;
+        while(this.surface[this.first+7]<0.5){this.first+=12;}
+    }
+    // Intersect the ray through (x,y) with the same diagonal used by Forge.Face.
+    // The face is mirror symmetric, but the quad diagonal reverses on the left.
+    double Depth(double x,double y){
+        int stride=64*12;int row=this.first+(y< -1.4?3:13)*stride+32*12;
+        while(this.surface[row+stride+1]<y){row+=stride;}
+        double v=(y-this.surface[row+1])/(this.surface[row+stride+1]-this.surface[row+1]);
+        int a=row;double d=Math.Abs(x);
+        while(this.surface[a+12]*(1-v)+this.surface[a+stride+12]*v<d){a+=12;}
+        int b=a+12;int c=b+stride;int e=a+stride;
+        if(x<0){int tmp=a;a=b;b=tmp;tmp=e;e=c;c=tmp;}
+        double u=(d-this.surface[a]*(1-v)-this.surface[c]*v)/(this.surface[b]-this.surface[a]);
+        double z=this.surface[a+2]*(1-v)+this.surface[c+2]*v;
+        if(u>=0){return z+u*(this.surface[b+2]-this.surface[a+2]);}
+        return z+u*(this.surface[b]-this.surface[a])/(this.surface[c]-this.surface[e])*(this.surface[c+2]-this.surface[e+2]);
+    }
+    void Point(double x,double y,double depth,double u,double v,int color,double light){
+        double z=this.Depth(x,y)+depth;
+        double nx=x*0.101;double ny=y< -4?-0.08:(y-0.8)*0.10;double n=1/Math.Sqrt(1+nx*nx+ny*ny);
+        double fill=light/255;
+        this.m.VertexC((float)x,(float)y,(float)z,(float)(nx*n),(float)(ny*n),(float)n,
+            (float)((this.profile%3+u)/3),(float)((this.profile/3+v)/3),
+            (float)(((color>>16)&255)*fill),(float)(((color>>8)&255)*fill),(float)((color&255)*fill),1);
+    }
+    void Strip(int start,int cols,int rows,int sign){
+        for(int i=0;i<cols;i++){
+            for(int j=0;j<rows;j++){
+                int a=start+i*(rows+1)+j;int b=a+rows+1;
+                if(sign>0){this.m.Quad(a,b,b+1,a+1);}else{this.m.Quad(a,a+1,b+1,b);}
+            }
+        }
+    }
+    void Eye(int sign,int pose){
+        int id=this.profile;double size=this.opening[id]*1.12;
+        double focus=pose==6?0.48:(pose==7?1.0:0.0);
+        double hurt=pose==8 || pose==11?1.0:0.0;
+        double blink=pose<=5?pose*0.2:(pose==11?1.0:0.61*hurt);
+        double look=pose==9?0.49:(pose==10?-0.49:0.0);
+        double slope=this.tilt[id]+0.18*focus;
+        // Globe, lower rim, upper lid, brow. The iris stays anchored in head
+        // space while the moving aperture cuts across it. Omit it at full closure.
+        for(int layer=0;layer<4;layer++){
+            if(blink==1 && layer<2){continue;}
+            int start=this.m.VertexCount();int rows=layer==0?7:2;
+            for(int i=0;i<=24;i++){
+                double p=i/24.0;double t=2*p-1;
+                double arc=Math.Pow(Math.Max(0.0,1-t*t),0.72);
+                double d=4.25+2.65*t;double mid=0.78+slope*t;
+                double seam=mid-0.43*size*arc;
+                double lo=mid-size*arc*(0.79-0.13*focus);
+                double hi=mid+size*arc*(1-0.12*t-0.36*focus);
+                lo+=(seam-lo)*blink;hi+=(seam-hi)*blink;
+                double bulge=0.085+arc*0.19;
+                for(int j=0;j<=rows;j++){
+                    double f=j*1.0/rows;double x=d*sign;double y=0;double z=bulge;
+                    double u=0.021;double v=0.042;int color=0x211223;double light=1.04;
+                    if(layer==0){
+                        y=lo+(hi-lo)*f+(f-0.5)*0.022;
+                        z+=arc*0.18*4*f*(1-f)*(1-blink);
+                        u=0.5+(x-sign*4.11-look)/8;v=0.5-(y-0.98+0.16*focus)/4;
+                        color=0xFFFFFF;light=1.21-0.4*f*f*f-0.12*t*t;
+                    }else if(layer==1){
+                        y=lo+0.042-(1-f)*(0.105+0.11*arc);z+=0.041+0.025*f;
+                        color=0x59283B;light=1.4-0.56*f;
+                    }else if(layer==2){
+                        double width=0.115+0.28*arc+0.20*p+0.16*p*p;
+                        y=hi-0.055+width*f;z+=0.072+0.07*(1-f)*arc;
+                        light=0.76+0.48*f;
+                    }else{
+                        x=sign*(1.32+6.17*p);
+                        double line=3.16+this.arch[id]*Math.Sin(p*3.141593)+0.49*p+this.tilt[id]*(1.32*p-0.57)-2.9*Math.Max(0.0,p-0.64);
+                        line+=focus*(1.06*p-0.83)+hurt*(0.47-1.08*p)-0.16*blink+look*sign*0.29*(1-p);
+                        double thick=(id==2?0.73:0.39)*(1.032-Math.Pow(p,2.25))*Math.Min(1.0,0.54+p*4);
+                        y=line+(2*f-1)*thick;z=0.09+0.18*thick*(1-Math.Abs(2*f-1));
+                        color=this.brow[id];light=0.84+0.4*f;
+                    }
+                    this.Point(x,y,z,u,v,color,light);
+                }
+            }
+            this.Strip(start,24,rows,sign);
+        }
+        // Narrow lash tip swept out from the outer corner.
+        int wing=this.m.VertexCount();
+        for(int i=0;i<=5;i++){
+            double f=i/5.0;double y=0.78+slope+0.78*f;
+            this.Point(sign*(6.88+0.79*f),y-0.055,0.16,0.021,0.042,0x211223,0.82);
+            this.Point(sign*(6.88+0.79*f),y+0.39-0.37*f,0.16,0.021,0.042,0x211223,1.1);
+        }
+        this.Strip(wing,5,1,sign);
+    }
+    void Mouth(int pose){
+        int id=this.profile;
+        if(id==1 || id==2){return;} // Cloth and beard cover the mouth.
+        int start=this.m.VertexCount();
+        double tense=pose==6?0.54:(pose==7?1.0:0.0);
+        double pain=pose==8?0.5:(pose==11?1.0:0.0);
+        double corner=this.smile[id]*(1-tense-pain)-0.21*tense-0.44*pain;
+        // Take the sculpt's actual lip height so a shortened jaw still fits.
+        double center=this.surface[this.first+(6*64+32)*12+1];
+        for(int i=0;i<=28;i++){
+            double t=i/14.0-1;double arc=1-t*t;
+            double x=t*(this.width[id]+0.16*tense-0.23*pain);
+            double y=center+0.065-0.11*Math.Exp(-x*x*2.5)+corner*t*t+0.09*pain;
+            double gap=0.053+0.048*arc+0.32*pain*arc;
+            double top=0.02+this.fullness[id]*arc*(0.31+0.23*Math.Exp(-3.6*(Math.Abs(x)-0.71)*(Math.Abs(x)-0.71)))*(1-0.27*tense);
+            double lower=0.02+this.fullness[id]*arc*(0.50-0.18*tense);
+            double ridge=0.11+0.09*arc;
+            int red=this.lip[id];int tint=this.gloss[id];
+            double gloss=1.03+0.45*Math.Exp(-1.2*(x+0.58)*(x+0.58));
+            this.Point(x,y-gap-lower,0.092,0.021,0.042,red,0.93);
+            this.Point(x,y-gap-lower*0.44,ridge+0.035*arc,0.021,0.042,tint,gloss);
+            this.Point(x,y-gap-lower*0.15,ridge,0.021,0.042,red,1.02);
+            this.Point(x,y-gap,ridge,0.021,0.042,0x511B30,0.96);
+            this.Point(x,y+gap,ridge,0.021,0.042,0x421027,0.93);
+            this.Point(x,y+gap+top*0.42,ridge,0.021,0.042,red,0.95);
+            this.Point(x,y+gap+top,0.095,0.021,0.042,red,1.13);
+        }
+        this.Strip(start,28,6,1);
+    }
+    public Mesh3D Build(int pose){
+        this.m=new Mesh3D();this.Eye(-1,pose);this.Eye(1,pose);this.Mouth(pose);return this.m;
+    }
+}

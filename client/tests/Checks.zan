@@ -1,0 +1,316 @@
+using System;
+public class Checks {
+    public static void Main(){
+        int fail=CombatChecks.Check();
+        Gallery gallery=new Gallery(0);
+        double baseline=gallery.lens.zoom;
+        gallery.Key(82);gallery.Key(32);
+        for(int i=0;i<119;i++){gallery.Step();}
+        if(gallery.hero.gait<0.99 || gallery.lens.zoom!=baseline){fail++;}
+        gallery.Key(32);
+        for(int n=0;n<15;n++){gallery.Step();if(gallery.hero.swing!=14-n){fail++;}}
+        gallery.Pointer(2,0,320,250);gallery.Pointer(1,0,610,345);gallery.Pointer(3,0,610,345);
+        if(gallery.dragging || gallery.rotating || gallery.pan!=95){fail++;}
+        for(int i=0;i<40;i++){gallery.Pointer(13,120,610,345);}
+        for(int i=0;i<7;i++){gallery.Key(i+49);gallery.Step();if(gallery.hero.style!=i || gallery.lens.zoom!=6.2){fail++;}}
+        gallery.Pointer(2,1,640,360);gallery.Key(84);gallery.Key(70);
+        if(!gallery.high || gallery.hero.side!=1 || gallery.pan!=0 || gallery.lens.zoom!=baseline){fail++;}
+        gallery.Key(86);gallery.Key(72);
+        if(gallery.high || gallery.pan!=235 || gallery.lens.zoom!=6.2 || gallery.hero.motion.stagger!=gallery.tick || gallery.hero.life!=100){fail++;}
+        gallery.Step();gallery.Step();
+        if(gallery.hero.motion.Kick(gallery.tick)<0.8){fail++;}
+        gallery.Key(86);
+        if(gallery.pan!=0 || gallery.lens.zoom!=baseline){fail++;}
+        Console.WriteLine("gallery fixed zoom, drag, reset and attack failures="+Convert.ToString(fail));
+        Camera lens=new Camera();
+        for(int zoom=0;zoom<64;zoom++){
+            lens.perspective=zoom>=32;
+            lens.Wheel(zoom%32<15?-1:1);lens.Center(2360,1390);
+            for(int i=0;i<1280;i+=37){
+                int px=lens.XZ(lens.GroundX(i,i%720),lens.WorldY(i%720));int py=lens.Y(lens.WorldY(i%720));
+                if(px!=i || py!=i%720){fail++;}
+            }
+            lens.Look(1072,512);
+            if(lens.GroundX(0,0)< -0.01 || lens.WorldY(0)< -0.01){fail++;}
+            lens.Look(1271,711);
+            if(lens.GroundX(1280,0)>4800.01 || lens.WorldY(720)>4800.01){fail++;}
+        }
+        Battle probe=new Battle(0);
+        Fighter scout=probe.me;
+        lens.Center(2300,2300);lens.locked=true;
+        Fighter walker=new Fighter(0,0,2,2400,2334,100,10,100,10,3);
+        lens.Track(walker,false);lens.Sample(0.5);
+        if(Math.Abs(lens.x-2311.5)>0.001){fail++;}
+        lens.Track(walker,false);lens.Sample(1.0);
+        if(Math.Abs(lens.x-2340.71)>0.001){fail++;}
+        lens.Track(scout,true);double snap=lens.x;lens.Sample(0.0);
+        if(lens.x!=snap){fail++;}
+        walker.x=3800;
+        if(walker.DrawX(walker.Blend(0.25))!=3800){fail++;}
+        int traveled=0;
+        for(int k=0;k<8;k++){
+            Fighter dest=probe.units[(k*5+4)%8];
+            int steps=0;
+            while(scout.Distance(dest.x,dest.y)>2.0 && steps<3500){
+                probe.valley.Travel(scout,dest.x,dest.y,scout.speed);steps++;
+                if(!probe.valley.Open(scout.x,scout.y)){fail++;break;}
+            }
+            if(steps>=3500){fail++;}
+            if(k==0){traveled=steps;if(steps<1300){fail++;}}
+        }
+        Console.WriteLine("crossing ticks="+Convert.ToString(traveled)+" camera/path failures="+Convert.ToString(fail));
+        probe=new Battle(0);
+        Fighter hidden=probe.units[11];
+        if(probe.Visible(hidden)){fail++;}
+        probe.Go(hidden.x,hidden.y);if(probe.focus!=null){fail++;}
+        probe.me.x=2400;probe.me.y=2272;hidden.x=3000;hidden.y=2272;
+        if(probe.Visible(hidden)){fail++;}
+        probe.Scout(2680,2272);if(!probe.Visible(hidden)){fail++;}
+        double marker=probe.beaconX;probe.Scout(2100,2272);if(probe.beaconX!=marker){fail++;}
+        probe.beacon=0;if(probe.Visible(hidden)){fail++;}
+        probe=new Battle(0);
+        Fighter dummy=probe.units[5];
+        probe.me.x=dummy.x-243;probe.me.y=dummy.y;probe.Cast(0,dummy.x,dummy.y);
+        for(int frame=0;frame<10;frame++){probe.Step();}
+        if(dummy.life!=dummy.cap){fail++;}
+        for(int frame=0;frame<12;frame++){probe.Step();}
+        if(dummy.life!=dummy.cap-37){fail++;}
+        Console.WriteLine("vision, projectile and camera failures="+Convert.ToString(fail));
+        for(int dodge=0;dodge<2;dodge++){
+            Battle duel=new Battle(0);duel.difficulty=2;
+            Fighter archer=duel.units[11];
+            duel.me.x=2400;duel.me.y=2272;archer.x=2610;archer.y=2272;
+            duel.Step();
+            if(duel.counterShots!=1 || duel.me.life!=duel.me.cap){fail++;}
+            if(dodge==1){duel.Move(2400,2372);}
+            for(int t=0;t<33;t++){duel.Step();}
+            if(duel.me.life!=duel.me.cap-(dodge==0?94:0)){fail++;}
+        }
+        for(int provoke=0;provoke<2;provoke++){
+            Battle siege=new Battle(0);
+            Fighter tower=siege.units[5];Fighter guard=siege.units[11];Fighter minion=siege.units[16];
+            guard.x=tower.x;guard.y=tower.y;minion.x=tower.x-35;minion.y=tower.y;
+            siege.me.x=tower.x-110;siege.me.y=tower.y;
+            if(provoke==1){siege.Hit(siege.me,guard,20);}
+            siege.Step();
+            bool acquired=false;
+            for(int idx=0;idx<siege.fx.Count;idx++){
+                Ripple shot=siege.fx[idx];
+                if(shot.tag==0 && shot.source==tower && shot.target==(provoke==1?siege.me:minion)){acquired=true;}
+            }
+            if(!acquired){fail++;}
+        }
+        Console.WriteLine("enemy aim, sidestep and tower targeting failures="+Convert.ToString(fail));
+        Battle lane=new Battle(0);
+        if(lane.Towers(1)!=3 || lane.units.Count!=34 || lane.units[13].style!=2){fail++;}
+        for(int i=0;i<8;i++){
+            double x=lane.valley.reedsX[i];double y=lane.valley.reedsY[i];
+            if(!lane.valley.Open(x,y) || lane.valley.Brush(x,y)!=i){fail++;}
+        }
+        Fighter ambush=lane.units[11];ambush.x=lane.valley.reedsX[0];ambush.y=lane.valley.reedsY[0];
+        lane.me.x=ambush.x-150;lane.me.y=ambush.y;
+        if(lane.Visible(ambush)){fail++;}
+        lane.Scout(ambush.x,ambush.y);if(!lane.Visible(ambush)){fail++;}
+        lane.beacon=0;lane.me.x=ambush.x-62;
+        if(!lane.Visible(ambush)){fail++;}
+        lane.me.x=ambush.x-150;lane.Hit(lane.me,ambush,5);if(!lane.Visible(ambush)){fail++;}
+        lane=new Battle(0);lane.me.x=2400;lane.me.y=2272;lane.Cast(2,2620,2272);
+        for(int t=0;t<8;t++){
+            double before=lane.me.x;lane.Step();
+            if(lane.me.x<=before || lane.me.x-before>32 || !lane.valley.Open(lane.me.x,lane.me.y)){fail++;}
+            double mid=lane.me.DrawX(lane.me.Blend(0.5));
+            if(Math.Abs(mid*2-lane.me.x-before)>0.001){fail++;}
+        }
+        if(lane.me.x!=2535 || lane.me.dash!=0){fail++;}
+        Console.WriteLine("three lanes, brush and dash failures="+Convert.ToString(fail));
+        probe=new Battle(0);
+        Fighter victim=probe.units[25];
+        probe.Storm(probe.units[9],victim.x,victim.y,1,300,12);probe.Step();
+        if(victim.life!=0 || probe.farm!=0 || probe.gold!=125){fail++;}
+        probe.OpenSkills();probe.Cast(2,700,3450);double after=probe.me.x;probe.Cast(2,50,320);
+        if(probe.me.x!=after || probe.cd[2]!=220){fail++;}
+        for(int t=0;t<8;t++){probe.Step();}
+        probe.me.life=20;probe.Cast(1,0,0);probe.Hit(probe.units[11],probe.me,30);
+        if(probe.me.life!=105){fail++;}
+        probe.Hit(probe.units[11],probe.me,9999);
+        int wait=probe.me.respawn;
+        for(int step=0;step<wait;step++){probe.Step();}
+        if(probe.deaths!=1 || probe.me.life!=probe.me.cap){fail++;}
+        probe.gold=100;probe.Buy(1);probe.Buy(2);
+        if(probe.gold!=0 || probe.blades!=1 || probe.armor!=0){fail++;}
+        Battle ford=new Battle(0);
+        Fighter crab=ford.units[14];Fighter mage=ford.units[10];
+        ford.Rally(crab.x,crab.y);if(mage.hunt!=0 || ford.ping!=900){fail++;}
+        ford.Rally(crab.x,crab.y);if(mage.hunt!=-1 || ford.ping!=0){fail++;}
+        ford.me.x=crab.x-130;ford.me.y=crab.y;
+        for(int i=0;i<60;i++){ford.Step();}
+        if(crab.life!=crab.cap || crab.anger!=0){fail++;}
+        ford.Go(crab.x,crab.y);if(ford.focus!=crab){fail++;}
+        for(int i=0;i<24;i++){ford.Step();}
+        if(crab.anger<=0 || crab.cast<=0){fail++;}
+        ford.Halt();ford.me.x=2400;ford.me.y=2272;
+        for(int i=0;i<50;i++){ford.Step();}
+        if(crab.life!=crab.cap || crab.anger!=0){fail++;}
+        int purse=ford.gold;
+        ford.Hit(ford.me,crab,750);ford.Hit(ford.me,crab,750);
+        if(ford.gold!=purse+35 || ford.fury[0]!=1500 || crab.respawn!=2250 || ford.claims[0]!=1){fail++;}
+        Fighter afterBuff=ford.units[11];ford.Hit(ford.me,afterBuff,100);
+        if(afterBuff.life!=afterBuff.cap-125){fail++;}
+        ford.Hit(afterBuff,ford.units[15],800);
+        if(ford.regen[1]!=1500 || ford.regen[0]!=0){fail++;}
+        if(ford.me.dealt!=125 || ford.me.lastHits!=0){fail++;}
+        ford.Hit(ford.me,afterBuff,5000);
+        if(ford.me.dealt!=afterBuff.cap || ford.me.takedowns!=1 || afterBuff.losses!=1){fail++;}
+        crab.respawn=1;ford.Step();if(crab.life!=crab.cap){fail++;}
+        Console.WriteLine("camp hostility, retreat, rally, rewards and respawn failures="+Convert.ToString(fail));
+        for(int i=0;i<3;i++){
+            for(int owned=0;owned<4;owned++){
+                Battle store=new Battle(0);Fighter owner=store.me;Relic r=store.relics[i];
+                int total=store.ItemCost(r.left)+store.ItemCost(r.right)+r.fee;
+                store.gold=total-1;
+                if(owned%2==1){store.Buy(r.left);}if(owned>=2){store.Buy(r.right);}
+                int before=store.gold;int count=owner.itemCount;
+                store.Activate(owner,i,0,0);store.Craft(i);
+                if(owner.forged[i] || owner.relicCD[i]!=0 || store.gold!=before || owner.itemCount!=count){fail++;}
+                store.gold++;store.Craft(i);store.Craft(i);store.Buy(r.left);
+                if(store.gold!=0 || !owner.forged[i] || !owner.items[r.left-1] || !owner.items[r.right-1] || owner.itemCount!=2){fail++;}
+            }
+        }
+        Battle kit=new Battle(0,3,1);kit.FullLoadout();kit.FullLoadout();
+        Fighter user=kit.me;Fighter mate=kit.Hero(0,1);Fighter far=kit.Hero(0,2);Fighter rival=kit.Hero(1,0);
+        if(user.itemCount!=6 || user.damage!=39 || user.spellPower!=41 || user.reach!=196 || user.cap!=715 || kit.gold!=125){fail++;}
+        far.x=2600;far.y=2100;
+        kit.Activate(user,1,0,0);if(mate.barrier!=140 || user.barrier!=140 || far.barrier!=0 || rival.barrier!=0){fail++;}
+        kit.Hit(rival,user,47);kit.Activate(user,1,0,0);if(user.barrier!=93 || rival.dealt!=0){fail++;}
+        kit.Hit(rival,user,120);if(user.life!=user.cap-27 || user.absorbed!=140 || rival.dealt!=27){fail++;}
+        user.reload=17;kit.Activate(user,0,0,0);if(user.reload!=0 || user.empowered!=200){fail++;}
+        for(int k=0;k<205;k++){kit.Step();}
+        if(mate.barrier!=0 || user.empowered!=0 || user.relicCD[0]!=595){fail++;}
+        Battle burst=new Battle(0,1,1);burst.difficulty=0;burst.FullLoadout();
+        Fighter target=burst.Hero(1,0);target.x=2685;target.y=2272;target.cast=75;
+        burst.me.x=2400;burst.me.y=2272;burst.Activate(burst.me,2,3100,2272);
+        if(burst.fx[0].x!=2685 || !burst.fx[0].vortex){fail++;}
+        for(int i=0;i<23;i++){burst.Step();}if(target.life!=target.cap){fail++;}
+        burst.Step();if(target.life!=target.cap-95 || target.slow<99){fail++;}
+        burst.Hit(target,burst.me,9999);burst.Activate(burst.me,1,0,0);if(burst.me.relicCD[1]!=0){fail++;}
+        Battle flame=new Battle(0,1,1);flame.FullLoadout();flame.difficulty=0;
+        Fighter victim2=flame.Hero(1,0);flame.me.x=2400;flame.me.y=2272;victim2.x=2520;victim2.y=2272;victim2.cast=80;
+        flame.Activate(flame.me,0,0,0);for(int i=0;i<17;i++){flame.Step();}
+        if(victim2.life!=victim2.cap-flame.me.damage-20){fail++;}
+        Battle training=new Battle(2,5,5);training.FullLoadout();training.difficulty=2;
+        while(training.result==0 && training.tick<26000){MatchScript.Play(training,2);training.Step();}
+        if(training.result==0 || training.botCasts==0){fail++;}
+        Console.WriteLine("recipes, barriers, empowered attacks, vortex, practice failures="+Convert.ToString(fail)+" AI activations="+Convert.ToString(training.botCasts));
+        Battle call=new Battle(0,5,2);
+        Fighter mark=call.Hero(1,0);Fighter decoy=call.Hero(1,1);
+        call.MarkTarget(mark.x,mark.y,true);if(call.priority!=null){fail++;}
+        call.me.x=2400;call.me.y=2272;mark.x=2520;mark.y=2272;decoy.x=2430;decoy.y=2272;
+        Fighter aid=call.Hero(0,2);Fighter wounded=call.Hero(0,1);Fighter blade=call.Hero(0,3);Fighter last=call.Hero(0,4);
+        aid.x=2410;aid.y=2272;wounded.x=2525;wounded.y=2272;wounded.life=32;
+        blade.x=2300;blade.y=2272;last.x=2150;last.y=2272;
+        call.MarkTarget(mark.x,mark.y-65,false);
+        if(call.priority!=mark || call.orderTime!=450 || wounded.joining || !aid.joining || !blade.joining || last.joining){fail++;}
+        call.MarkTarget(decoy.x,decoy.y,false);if(call.priority!=decoy){fail++;}
+        call.MarkTarget(mark.x,mark.y,true);if(call.priority!=mark){fail++;}
+        call.Step();bool focused=false;
+        for(int j=0;j<call.fx.Count;j++){Ripple shot=call.fx[j];if(shot.source==aid && (shot.target==mark || (shot.tag==4 && mark.Distance(shot.x,shot.y)<=shot.radius && aid.intent==mark))){focused=true;}}
+        if(!focused || blade.x<=2300){fail++;}
+        call.MarkTarget(mark.x,mark.y,true);if(call.priority!=null || aid.joining){fail++;}
+        call.MarkTarget(mark.x,mark.y,true);call.Rally(1900,1800);if(call.priority!=null || call.ping==0){fail++;}
+        call.MarkTarget(mark.x,mark.y,true);if(call.priority==null || call.ping>0){fail++;}
+        mark.x=4100;mark.y=560;call.Step();if(call.priority!=null || blade.joining){fail++;}
+        mark.x=2520;mark.y=2272;call.MarkTarget(mark.x,mark.y,true);call.orderTime=1;call.Step();if(call.priority!=null){fail++;}
+        call.MarkTarget(mark.x,mark.y,true);call.Hit(call.me,mark,9999);if(call.priority!=null){fail++;}
+        Battle bush=new Battle(0,2,1);Fighter hiddenFoe=bush.Hero(1,0);
+        hiddenFoe.x=bush.valley.reedsX[0];hiddenFoe.y=bush.valley.reedsY[0];
+        bush.me.x=hiddenFoe.x-155;bush.me.y=hiddenFoe.y;
+        bush.Hero(0,1).x=hiddenFoe.x-245;bush.Hero(0,1).y=hiddenFoe.y;
+        bush.MarkTarget(hiddenFoe.x,hiddenFoe.y,true);if(bush.priority!=null){fail++;}
+        bush.Scout(hiddenFoe.x,hiddenFoe.y);bush.MarkTarget(hiddenFoe.x,hiddenFoe.y,true);
+        if(bush.priority!=hiddenFoe){fail++;}bush.beacon=1;bush.Step();if(bush.priority!=null){fail++;}
+        Battle solo=new Battle(0,1,2);solo.MarkTarget(400,300,false);if(solo.orderTime!=0){fail++;}
+        Console.WriteLine("team focus, visibility, rally priority, cancellation and expiry failures="+Convert.ToString(fail));
+        for(int run=0;run<15;run++){
+            int mode=run%5;
+            Battle g=new Battle(mode%2);g.difficulty=run/5;
+            g.Hit(g.me,g.units[4],9000);if(g.units[4].life!=1800){fail++;}
+            for(int i=0;i<26000 && g.result==0;i++){
+                if(mode==4 && g.me.life>0 && g.tick%20==0){
+                    Fighter fort=g.units[5];if(fort.life==0){fort=g.units[7];}if(fort.life==0){fort=g.units[6];}if(fort.life==0){fort=g.units[4];}
+                    g.Go(fort.x,fort.y);
+                }else if(mode>0 && mode<4){MatchScript.Siege(g,mode);} g.Step();
+                if(g.me.life>g.me.cap || g.gold<0 || g.units.Count>140 || g.fx.Count>160){fail++;break;}
+            }
+            Console.WriteLine("difficulty="+Convert.ToString(g.difficulty)+" dodges="+Convert.ToString(g.dodges)+" support="+Convert.ToString(g.assists)+" mode="+Convert.ToString(mode)+" result="+Convert.ToString(g.result)+" seconds="+Convert.ToString(g.tick/50)+" towers="+Convert.ToString(g.Towers(0))+"/"+Convert.ToString(g.Towers(1))+" deaths="+Convert.ToString(g.deaths)+" camps="+Convert.ToString(g.claims[0])+"/"+Convert.ToString(g.claims[1]));
+            if(g.difficulty==2 && mode>0 && mode<4 && (g.dodges==0 || g.assists==0)){fail++;}
+            if(g.difficulty==2 && (g.Hero(1,0).itemCount==0 || g.botCasts==0)){fail++;}
+            if(g.result==0 || (mode==0 && g.result!=2) || (mode>0 && mode<4 && g.difficulty<2 && g.result!=1)){fail++;}
+            if(g.Towers(2-g.result)!=0 || g.units[(2-g.result)*4].life!=0){fail++;}
+        }
+        for(int blue=0;blue<7;blue++){for(int red=0;red<7;red++){
+            Battle practice=new Battle(blue,1,1,red);
+            if(practice.me.style!=blue || practice.Hero(1,0).style!=red || practice.me.lane!=2 || practice.Hero(1,0).lane!=2){fail++;}
+        }}
+        int[] roster=new int[]{0,6,7,1,6,0,7,6,2,3};
+        Battle custom=new Battle(4,5,5,0,roster);
+        if(custom.Hero(0,1).style!=5 || custom.Hero(1,1).style!=6 || custom.Hero(0,4).style==5){fail++;}
+        for(int st=5;st<=6;st++){
+            Battle demo=new Battle(st,3,1,1);demo.OpenSkills();Fighter bot=demo.Hero(1,0);Fighter caster=demo.me;Fighter mate=demo.Hero(0,1);
+            caster.x=2400;caster.y=2272;bot.x=2510;bot.y=2272;bot.cast=200;caster.reload=200;
+            mate.x=2340;mate.y=2272;mate.cast=200;mate.life=120;mate.slow=100;
+            Fighter dead=demo.Hero(0,2);dead.x=2400;dead.y=2240;dead.life=0;
+            demo.Cast(0,bot.x,bot.y);for(int i=0;i<24;i++){demo.Step();}
+            if(bot.life>=bot.cap || (st==6 && bot.slow==0)){fail++;}
+            demo.Cast(1,0,0);
+            if(st==5 && (caster.reload!=0 || caster.rapid!=150)){fail++;}
+            if(st==6 && (mate.life!=258 || mate.slow!=0 || dead.life!=0)){fail++;}
+            int count=demo.fx.Count;int hp=bot.life;demo.Cast(3,2460,2272);if(demo.fx.Count!=count+3){fail++;}
+            for(int i=0;i<77;i++){demo.Step();}
+            if(bot.life>=hp || (st==6 && mate.life!=258+3*demo.rules.Pulse(caster)) || dead.life!=0){fail++;}
+            demo.Cast(2,2270,2272);if(caster.dash!=8 || (st==6 && caster.ward!=65)){fail++;}
+            Battle ai=new Battle(0,1,2,st);ai.OpenSkills();Fighter enemy=ai.Hero(1,0);Fighter ally=ai.Hero(1,1);
+            enemy.x=2400;enemy.y=2272;ally.x=2470;ally.y=2272;ally.life=130;ally.slow=80;ai.me.x=2330;ai.me.y=2272;
+            ai.Step();if(enemy.dash==0 || (st==6 && (ally.slow>0 || ally.life<=130 || enemy.ultimateCD==0))){fail++;}
+            if(st==5){for(int j=0;j<9;j++){ai.Step();}enemy.spell=0;enemy.reload=25;enemy.swing=0;enemy.cast=0;enemy.x=2470;ai.me.slow=75;ai.Step();if(enemy.ultimateCD==0 || enemy.rapid==0){fail++;}}
+            Console.WriteLine("new hero="+Convert.ToString(st)+" failures="+Convert.ToString(fail));
+        }
+        Battle market=new Battle(3,1,1);market.gold=1000;
+        for(int id=1;id<=6;id++){market.Buy(id);market.Buy(id);}
+        if(market.gold!=250 || market.me.itemCount!=6 || market.me.cap!=690 || market.me.spellPower!=41 || market.me.period!=18){fail++;}
+        for(int id=0;id<4;id++){market.Buy(7);market.Buy(8);}
+        market.Drink(0);if(market.me.potions[0]!=3 || market.gold!=10){fail++;}
+        market.me.life=100;market.Drink(0);market.Drink(1);
+        if(market.me.life!=245 || market.me.potions[0]!=2 || market.me.potions[1]!=3 || market.me.potionCD!=400){fail++;}
+        for(int i=0;i<400;i++){market.Step();}market.Drink(1);
+        if(market.me.potions[1]!=2 || market.me.haste!=250){fail++;}
+        for(int st=0;st<5;st++){
+            Battle demo=new Battle(st,1,1);demo.OpenSkills();Fighter bot=demo.Hero(1,0);
+            demo.me.x=2400;demo.me.y=2272;bot.x=2490;bot.y=2272;bot.cast=80;demo.me.reload=100;
+            demo.Cast(0,bot.x,bot.y);for(int i=0;i<26;i++){demo.Step();}
+            if(bot.life>=bot.cap || demo.cd[0]==0){fail++;}
+            demo.me.life=150;demo.Cast(1,0,0);if(demo.me.life<150+demo.rules.Heal(demo.me,true) || demo.me.ward<=0){fail++;}
+            int effects=demo.fx.Count;demo.Cast(3,bot.x,bot.y);if(demo.fx.Count-effects!=(st==2?3:1)){fail++;}
+            demo.Cast(2,2600,2272);if(demo.me.dash==0){fail++;}
+        }
+        Console.WriteLine("shop, potions, hero spells failures="+Convert.ToString(fail));
+        for(int a=1;a<=5;a++){for(int b=1;b<=5;b++){
+            Battle g=new Battle((a+b)%7,a,b,(a+b+1)%7);g.difficulty=1;
+            if(g.blueSize!=a || g.redSize!=b || g.campStart!=8+a+b || g.troopStart!=10+a+b){fail++;}
+            for(int side=0;side<2;side++){
+                if(g.TeamHeroes(side)!=(side==0?a:b) || g.CampUnit(side).role!=5 || g.Support(side).side!=side){fail++;}
+                bool[] seen=new bool[7];
+                for(int j=0;j<g.TeamHeroes(side);j++){
+                    Fighter member=g.Hero(side,j);if(member.side!=side || seen[member.style] || member.role!=2){fail++;}seen[member.style]=true;
+                }
+            }
+            g.Rally(g.CampUnit(0).x,g.CampUnit(0).y);if((g.ping==0)!=(a==1)){fail++;}
+            while(g.result==0 && g.tick<26000){MatchScript.Play(g,2);g.Step();if(g.me.life>g.me.cap || g.gold<0 || g.units.Count>155 || g.fx.Count>200){fail++;break;}}
+            if(g.result==0 || g.units[(2-g.result)*4].life!=0 || g.Hero(1,0).itemCount==0){fail++;}
+            Console.WriteLine(Convert.ToString(a)+"v"+Convert.ToString(b)+" result="+Convert.ToString(g.result)+" ticks="+Convert.ToString(g.tick)+" failures="+Convert.ToString(fail));
+        }}
+        Console.WriteLine("failures="+Convert.ToString(fail));
+    }
+}
+
+
+

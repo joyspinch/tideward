@@ -1,0 +1,51 @@
+using System;
+using System.IO;
+using Zan.IO.Compression;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Render3D;
+
+public class Verge {
+    int[] ids=new int[60];
+    byte[] mask;
+    string[] maps=new string[2];
+    public void Load(Canvas c,double[] hills,double[] shade,Valley map,Pines trees,RidgeForms ridge){
+        this.mask=GZip.DecompressBounded(File.ReadAllBytes("assets/verge.gz"),116162);
+        if(this.mask==null || this.mask.Length!=116162){throw new Exception("Invalid terrain mask");}
+        trees.Plant(c,map,hills,shade,this.mask,ridge);
+        this.maps[0]="assets/meadow.webp";this.maps[1]="assets/loam.webp";
+    }
+    // Reuse the ground tile boundaries and duplicate only their edge vertices.
+    // UVs and tones always come from the same global samples on both sides.
+    public void Tile(Canvas c,int tile,double[] hills,double[] shade){
+        byte[] mask=this.mask;int x0=tile%6*40;int z0=tile/6*48;
+        for(int layer=0;layer<2;layer++){
+            Mesh3D m=new Mesh3D();int[] ix=new int[41*49];int offset=layer*58081;
+            for(int j=z0+1;j<=z0+48;j++){
+                for(int i=x0+1;i<=x0+40;i++){
+                    int n=i-x0+(j-z0)*41;
+                    int k=i+j*241;int a=offset+k;
+                    if(mask[a]==0 && mask[a-1]==0 && mask[a-241]==0 && mask[a-242]==0){continue;}
+                    for(int t=0;t<4;t++){
+                        int v=n-t%2-t/2*41;if(ix[v]!=0){continue;}
+                        int p=k-t%2-t/2*241;
+                        int x=p%241;int z=p/241;
+                        double alpha=mask[offset+p]/255.0*(1-FallPose.Ease(hills[p]/17));
+                        float tone=(float)(1-shade[p]);
+                        ix[v]=1+m.VertexC(x*20,(float)hills[p]+0.18f,z*20,0,1,0,(float)((x+0.27*z)*0.071),(float)((z-0.27*x)*0.071),tone,tone,tone,(float)alpha);
+                    }
+                    m.Quad(ix[n-42]-1,ix[n-1]-1,ix[n]-1,ix[n-41]-1);
+                }
+            }
+            if(m.IndexCount()>0){this.ids[layer*30+tile]=c.MeshUpload(m);}
+        }
+    }
+    public void Draw(Canvas c,Mat4 view,int[] tiles,int count){
+        for(int layer=0;layer<2;layer++){
+            for(int j=0;j<count;j++){
+                int id=this.ids[layer*30+tiles[j]];
+                if(id>0){SunPass.Draw(c,id,view,this.maps[layer]);}
+            }
+        }
+    }
+}

@@ -1,0 +1,73 @@
+using System;
+using Zan.Game.Render3D;
+
+public class Breakers {
+    // Each crest feathers to zero on both sides and breaks into short arcs.
+    public Mesh3D Ring(){
+        Mesh3D m=new Mesh3D();
+        for(int i=0;i<=96;i++){
+            double a=i*6.28318531/96;double x=Math.Cos(a);double z=Math.Sin(a);
+            double r=0.92+0.038*Math.Sin(a*5)+0.022*Math.Cos(a*9);
+            double strength=Math.Max(0.0,0.64+0.41*Math.Sin(a*7)+0.32*Math.Sin(a*3));
+            for(int k=0;k<4;k++){
+                double f=r+(k==0?-0.19:(k==1?-0.038:(k==2?0:0.048)));
+                double alpha=k==1?strength*0.46:(k==2?Math.Min(1.0,strength):0.0);
+                int n=m.VertexC((float)(x*f),0,(float)(z*f),0,1,0,0,0,0.84f,1,1,(float)alpha);
+                if(i>0 && k>0){m.Quad(n-5,n-1,n,n-4);}
+            }
+        }
+        return m;
+    }
+    // Split faces give the slate sides hard edges. The upper rim catches
+    // the light, while the lower courses are darkened by the waterline.
+    double[] px=new double[33];double[] py=new double[33];double[] pz=new double[33];
+    void Face(Mesh3D m,int a,int b,int c,double light){
+        double dx=this.px[b]-this.px[a];double dy=this.py[b]-this.py[a];double dz=this.pz[b]-this.pz[a];
+        double sx=this.px[c]-this.px[a];double sy=this.py[c]-this.py[a];double sz=this.pz[c]-this.pz[a];
+        double nx=dy*sz-dz*sy;double ny=dz*sx-dx*sz;double nz=dx*sy-dy*sx;
+        double inv=1/Math.Sqrt(nx*nx+ny*ny+nz*nz);
+        int first=m.VertexCount();
+        for(int k=0;k<3;k++){
+            int v=k==0?a:(k==1?b:c);
+            double shade=light*(v<8?0.15:(v<16?0.59:(v<24?1.12:0.94)));
+            float u=(float)((this.px[v]+this.pz[v]*0.34)/69);
+            float t=(float)((this.pz[v]-this.py[v]*1.26)/69);
+            m.VertexC((float)this.px[v],(float)this.py[v],(float)this.pz[v],(float)(nx*inv),(float)(ny*inv),(float)(nz*inv),u,t,
+                (float)(shade*0.445),(float)(shade*0.552),(float)(shade*0.638),1);
+        }
+        m.Triangle(first,first+1,first+2);
+    }
+    public void Contact(Mesh3D m,double x,double z,double size){
+        for(int j=0;j<=16;j++){
+            double a=j*0.39269908;
+            for(int k=0;k<2;k++){
+                double r=size*(k==0?0.66:1.44);
+                int n=m.VertexC((float)(x+r*Math.Sin(a)),1.1f,(float)(z+0.88*r*Math.Cos(a)),0,1,0,0,0,0.016f,0.063f,0.11f,k==0?0.91f:0f);
+                if(j>0 && k==1){m.Quad(n-3,n-2,n,n-1);}
+            }
+        }
+    }
+    public void Stone(Mesh3D m,double x,double z,double size,double seed){
+        double h=size*(0.64+0.27*Math.Sin(seed*3));
+        for(int j=0;j<8;j++){
+            double a=j*0.78539816+seed+Math.Sin(j*7.31+seed)*0.12;
+            double reach=size*(0.86+0.14*Math.Cos(a*4+seed));
+            for(int k=0;k<4;k++){
+                int n=k*8+j;
+                double radius=reach*(k==0?1.0:(k==1?0.89:(k==2?0.72:0.66)));
+                this.px[n]=x+Math.Sin(a)*radius;this.pz[n]=z+Math.Cos(a)*radius*0.84;
+                this.py[n]=k==0?-6:h*((k==1?0.47:(k==2?0.88:0.96))+Math.Sin(a+seed)*0.12+Math.Sin(a*3)*0.05);
+            }
+        }
+        this.px[32]=x;this.py[32]=h;this.pz[32]=z;
+        for(int j=0;j<8;j++){
+            double tone=0.9-0.17*Math.Sin(j*0.78539816+seed)+0.08*Math.Sin(j*33+seed);
+            for(int k=0;k<3;k++){
+                int a=k*8+j;int b=k*8+(j+1)%8;
+                double light=tone*(k==0?0.78:(k==1?1.0:1.46));
+                this.Face(m,a,b,b+8,light);this.Face(m,a,b+8,a+8,light*1.06);
+            }
+            this.Face(m,24+j,24+(j+1)%8,32,1.08+0.21*Math.Cos(seed));
+        }
+    }
+}

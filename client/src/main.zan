@@ -1,0 +1,1425 @@
+using System;
+using System.IO;
+using Zan.Gui;
+using Zan.Gui.Widget;
+using Zan.Game.Foundation;
+using Zan.Game.Foundation.Gui;
+using Zan.Game.Kit;
+
+public class TideApp : IGuiHostLoop {
+    Battle game;
+    StageSize stage=new StageSize();
+    ReefView view=new ReefView();
+    HudLayer menu=new HudLayer();
+    Button primary;
+    GameProfile profile;
+    AudioBus bus;
+    SfxBank sounds;
+    int state; // title, battle, paused, results, gallery, playback
+    Battle finished;
+    bool active;
+    bool steering;
+    int attackPressed=-1;
+    bool dragging;
+    bool[] held=new bool[256];
+    bool[] pan=new bool[4];
+    int frames;
+    int elapsed;
+    string capture;
+    int updates;
+    bool reel;
+    bool impacts;
+    bool falls;
+    bool siege;
+    bool convoy;
+    bool battery;
+    bool footwork;
+    bool volley;
+    bool telegraph;
+    bool shore;
+    bool exhibit;
+    bool headStudy;
+    bool eyeStudy;
+    bool verifyReview;
+    Battle sampleMatch;
+    bool trace;
+    long lastPaint;
+    int shadowFrames;
+    int cameraCorners;
+    int nextCameraLog;
+    FramePacer pacing=new FramePacer();
+    ShadowBudget shadows=new ShadowBudget();
+    void TraceSlow(string phase,long start){
+        long ms=Stopwatch.GetMilliseconds()-start;
+        if(ms>=40){Console.WriteLine(phase+" "+Convert.ToString(this.game.tick)+" "+Convert.ToString(ms));}
+    }
+    int buttonFont;
+    public static void Main(){
+        GuiHost host=new GuiHost("潮汐双塔  ·  TIDEWARD",1280,720,20);
+        host.SetMaxFps(90);host.Run(new TideApp());
+    }
+    string RecordKey(){return "fast_"+Convert.ToString(this.game.blueSize)+"v"+Convert.ToString(this.game.redSize)+"_"+Convert.ToString(this.view.level)+(this.view.tempo==0?"":"_pace"+Convert.ToString(this.view.tempo));}
+    int[] picks=new int[10];
+    void Cycle(int slot,int delta){
+        int team=slot/5;int count=this.game.TeamHeroes(team);int pos=slot%5;
+        int next=this.game.Hero(team,pos).heroId;
+        bool[] taken=new bool[15];
+        for(int i=0;i<count;i++){
+            int id=this.game.Hero(team,i).heroId;taken[id]=true;
+            if(i>0){this.picks[team*5+i]=id+1;}
+        }
+        while(taken[next]){next=(next+delta+15)%15;}
+        this.picks[slot]=next+1;this.Configure(this.game.me.heroId,this.game.blueSize,this.game.redSize);
+    }
+    void Configure(int style,int blue,int red){this.game=new Battle(style,blue,red,this.view.enemyPick,this.picks);this.Stats();}
+    void Stats(){
+        this.view.wins=(int)this.profile.Counter("wins");
+        string id="hero_"+Convert.ToString(this.game.me.heroId)+"_";
+        this.view.plays=(int)this.profile.Counter(id+"plays");
+        this.view.victories=(int)this.profile.Counter(id+"wins");
+        this.view.frags=(int)this.profile.Counter(id+"kills");
+        this.view.falls=(int)this.profile.Counter(id+"deaths");
+        this.view.best=this.profile.HasBest(this.RecordKey())?(int)this.profile.Best(this.RecordKey()):0;
+    }
+    Foley foley;
+    void CombatAudio(){
+        CombatSound mix=this.game.mix;
+        if(this.game.sound==3){mix.Offer(this.game.tick,8,"coin",27,25,6);}
+        if(this.game.sound==4){mix.Offer(this.game.tick,8,"fall",40,45,8);}
+        this.game.sound=0;
+        long start=this.trace?Stopwatch.GetMilliseconds():0;
+        if(this.foley!=null){this.foley.Play(mix,this.game.tick,this.frames,this.bus);}
+        if(this.trace){this.TraceSlow("audio",start);}
+    }
+    public void Start(GuiHost h){
+        this.capture=Environment.GetEnvironmentVariable("TIDE_CAPTURE");
+        this.trace=this.capture=="" && Environment.GetEnvironmentVariable("TIDE_TIMING")=="1";
+        if(this.trace && h.App().AutomationSession()==null){h.App().SetAutomationSession(new PresentProbe());}
+        this.exhibit=this.capture!="" && Environment.GetEnvironmentVariable("TIDE_GALLERY")=="1";
+        this.headStudy=this.exhibit && Environment.GetEnvironmentVariable("TIDE_HEADS")=="1";
+        this.eyeStudy=this.exhibit && Environment.GetEnvironmentVariable("TIDE_EXPRESSIONS")=="1";
+        this.verifyReview=this.capture!="" && Environment.GetEnvironmentVariable("TIDE_REVIEW")=="1";
+        this.impacts=this.capture!="" && Environment.GetEnvironmentVariable("TIDE_IMPACTS")=="1";
+        this.falls=this.impacts && Environment.GetEnvironmentVariable("TIDE_FALL")=="1";
+        this.siege=this.impacts && Environment.GetEnvironmentVariable("TIDE_SIEGE")=="1";
+        this.convoy=this.impacts && Environment.GetEnvironmentVariable("TIDE_CONVOY")=="1";
+        this.battery=this.impacts && Environment.GetEnvironmentVariable("TIDE_BATTERY")=="1";
+        this.shore=this.impacts && Environment.GetEnvironmentVariable("TIDE_SHORE")=="1";
+        this.telegraph=this.impacts && Environment.GetEnvironmentVariable("TIDE_TELEGRAPH")=="1";
+        this.volley=this.impacts && Environment.GetEnvironmentVariable("TIDE_VOLLEY")=="1";
+        this.footwork=this.impacts && Environment.GetEnvironmentVariable("TIDE_FOOTWORK")=="1";
+        this.reel=this.capture!="" && Environment.GetEnvironmentVariable("TIDE_REPLAY")=="1";
+        this.view.scene.gpu=Environment.GetEnvironmentVariable("TIDE_SOFTWARE")!="1" && h.App().SetRenderBackend(1)==1;
+        if(this.view.scene.gpu){Estuary.Prefetch();}
+        this.stage.Sync(h.App(),this.capture!="");
+        this.profile=this.capture==""?GameProfile.Open("tideward"):GameProfile.InMemory();
+        this.bus=new AudioBus();this.view.muted=this.profile.Flag("muted",false);this.bus.SetSfxMuted(this.view.muted);
+        this.sounds=new SfxBank(this.bus);
+        this.sounds.AddPresets(new string[]{"click","success","fail"});
+        if(this.capture=="" || this.impacts){this.foley=new Foley(this.impacts?this.capture:"",this.sounds.Available());}
+        if(this.capture==""){this.sounds.Warm();}
+        this.Configure(0,3,3);
+        h.App().UseCss("button.tide{padding:0;font-size:20dpx;font-weight:bold;text-align:center;background:#ffc85c;color:#152236;border:2 #ffe6a2;border-radius:4dpx;box-shadow:0 4 0 #985325}button.tide:hover{background:#ffdf87;border-color:#fff6bf}button.tide:active{background:#e99731;box-shadow:none}button.tide:focus{border-color:#ffffff}");
+        this.primary=new Button("开始对战    [ Enter ]");this.primary.Class="tide";
+        this.primary.OnClick(()=>{this.StartOrResume();});this.menu.Add(this.primary);
+        this.menu.SetBounds(492,530,296,54);this.menu.Bind(h.App());
+        if(this.capture!=""){h.App().window.Show();}
+    }
+    void Change(int next){
+        this.view.skill=-1;
+        if(next==2){
+            if(this.game.tape!=null){this.game.tape.Add(this.game,13,0,0,0,null);}
+            this.game.queuedSlot=-1;this.game.mix.Clear();this.game.sound=0;
+            if(this.capture==""){Zan.Desktop.Media.AudioEngine.AudioEngine.StopAll();}
+        }
+        this.attackPressed=-1;this.state=next;this.steering=false;this.dragging=false;for(int i=0;i<4;i++){this.pan[i]=false;}this.view.range=false;this.view.board=false;this.view.shop=false;this.view.aiming=false;
+        if(next==1 || next==4 || next==5){this.menu.SetVisible(false);return;}
+        this.primary.SetText(next==0?"开始对战    [ Enter ]":(next==2?"继续战斗    [ Enter ]":"再来一局    [ Enter ]"));
+        this.menu.SetVisible(true);
+    }
+    void StartOrResume(){
+        if(this.state==1 || this.state==4 || this.state==5){return;}
+        if(this.state!=2){this.game=new Battle(this.game.me.heroId,this.game.blueSize,this.game.redSize,this.view.enemyPick,this.picks);if(this.view.practice){this.game.FullLoadout();}this.view.record=false;this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;this.view.cam.Track(this.game.me,true);}
+        if(this.state!=2){this.game.SetTempo(this.view.tempo);}
+        this.game.difficulty=this.view.level;
+        if(this.state!=2){this.game.tape=new MatchTape(this.game);}
+        if(this.trace){Console.WriteLine("match "+Convert.ToString(this.game.blueSize)+"v"+Convert.ToString(this.game.redSize));}
+        this.Change(1);if(this.capture==""){this.sounds.Play("click");}
+    }
+    void PlayAgain(){
+        if(this.state==3){this.finished=this.game;}
+        this.game=this.finished.tape.Restart();this.view.playLength=this.finished.tick;
+        this.view.playSpeed=1;this.view.frozen=false;
+        this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+        this.view.cam.Track(this.game.me,true);this.Change(5);
+    }
+    void EndReview(){
+        this.game=this.finished;this.finished=null;this.view.playLength=0;
+        this.view.cam.Track(this.game.me,true);this.Change(3);
+    }
+    void ReviewStep(){
+        if(this.view.frozen){return;}
+        for(int i=0;i<this.view.playSpeed && this.game.tick<this.finished.tick && this.game.result==0;i++){
+            this.finished.tape.Next(this.game);
+        }
+        this.view.cam.Track(this.game.me,false);
+        if(this.game.result!=0 || this.game.tick>=this.finished.tick){this.EndReview();}
+    }
+    int SpellKey(int key){return key==81?0:(key==87?1:(key==69?2:(key==82?3:-1)));}
+    void SelectSkill(int slot,bool hold){
+        this.steering=false;this.dragging=false;this.view.aiming=false;
+        if(!this.game.me.Available(slot)){this.game.Say(this.game.LockedHint(slot));this.view.skill=-1;return;}
+        if(this.game.me.life<=0 || this.view.board || this.view.shop || this.game.cd[slot]>Battle.Buffer || (!hold && this.view.skill==slot)){
+            this.view.skill=-1;return;
+        }
+        this.view.skill=slot;this.view.hold=hold;
+    }
+    void ConfirmSkill(){
+        int slot=this.view.skill;this.view.skill=-1;
+        if(slot<0 || this.state!=1 || this.view.board || this.view.shop || !this.view.OnGround()){return;}
+        Camera cam=this.view.cam;
+        this.game.Cast(slot,cam.GroundX(this.view.mx,this.view.my),cam.WorldY(this.view.my));
+    }
+    void Key(int key){
+        if(key==77){
+            this.view.muted=!this.view.muted;this.bus.SetSfxMuted(this.view.muted);
+            if(this.view.muted && this.capture==""){Zan.Desktop.Media.AudioEngine.AudioEngine.StopAll();}
+            this.profile.SetFlag("muted",this.view.muted);this.profile.Save();return;
+        }
+        if(this.state==3 && key==82 && this.game.tape!=null){this.PlayAgain();return;}
+        if(this.state==5){
+            if(key==27){this.EndReview();}
+            else if(key==32){this.view.frozen=!this.view.frozen;}
+            else if(key==36){this.PlayAgain();}
+            else if(key==37 && this.view.playSpeed>1){this.view.playSpeed/=2;}
+            else if(key==39 && this.view.playSpeed<8){this.view.playSpeed*=2;}
+            return;
+        }
+        if(this.state==0 && key==73 && this.view.scene.gpu){
+            this.view.gallery=new Gallery(this.game.me.heroId);this.Change(4);return;
+        }
+        if(this.state==4){
+            if(key==13){this.view.page=this.view.gallery.hero.heroId>=7?7:0;this.Configure(this.view.gallery.hero.heroId,this.game.blueSize,this.game.redSize);this.Change(0);}
+            else if(key==27 || key==73){this.Change(0);}
+            else{this.view.gallery.Key(key);}return;
+        }
+        if(this.state!=1){
+            if(key==13 || key==32 || (key==27 && this.state==2)){this.StartOrResume();}
+            else if(this.state==0 && key==76){this.view.practice=!this.view.practice;}
+            else if(this.state==0 && key==75){this.view.tempo=(this.view.tempo+1)%3;this.Stats();}
+            else if(this.state==0 && (key==37 || key==39)){this.view.level=(this.view.level+(key==37?2:1))%3;this.Stats();}
+            else if(this.state==0 && key==78){this.view.page=7-this.view.page;}
+            else if(this.state==0 && key>=49 && key<=(this.view.page==0?55:56)){this.Configure(this.view.page+key-49,this.game.blueSize,this.game.redSize);}
+            else if(this.state==0 && (key==219 || key==221)){this.Configure(this.game.me.heroId,(this.game.blueSize+(key==219?3:0))%5+1,this.game.redSize);}
+            else if(this.state==0 && (key==189 || key==187)){this.Configure(this.game.me.heroId,this.game.blueSize,(this.game.redSize+(key==189?3:0))%5+1);}
+            else if(this.state!=0 && (key==72 || key==27)){this.Configure(this.game.me.heroId,this.game.blueSize,this.game.redSize);this.Change(0);}
+            return;
+        }
+        if(key==119 && this.view.scene.gpu){
+            this.shadows.manual=true;
+            this.view.fullLight=this.view.simpleShadows || !this.view.fullLight;
+            this.view.simpleShadows=false;
+            if(this.trace){Console.WriteLine(this.view.fullLight?"lighting full":"lighting off");}
+            this.game.Say(this.view.fullLight?"动态光影已开启":"动态光影已关闭");return;
+        }
+        int relic=key==88?0:(key==67?1:(key==86?2:-1));
+        if(key==27 && this.view.skill>=0){this.view.skill=-1;return;}
+        if(relic>=0 || key==80 || key==83 || key==66){this.view.skill=-1;}
+        if(key==80){this.view.aiming=false;this.view.shop=!this.view.shop;this.view.board=false;this.steering=false;this.dragging=false;this.view.range=false;for(int j=0;j<4;j++){this.pan[j]=false;}return;}
+        if(this.view.shop){
+            if(relic>=0){this.game.Craft(relic);return;}
+            if(key>=49 && key<=56){this.game.Buy(key-48);}
+            if(key==27){this.view.shop=false;}
+            return;
+        }
+        if(key==27 && this.view.aiming){this.view.aiming=false;return;}
+        if(relic>=0){
+            this.view.aiming=false;
+            this.game.Activate(this.game.me,relic,this.view.cam.GroundX(this.view.mx,this.view.my),this.view.cam.WorldY(this.view.my));return;
+        }
+        if(key==27){this.Change(2);return;}
+        if(key==68 || key==84){this.game.Drink(key==68?0:1);return;}
+        if(key==32){this.dragging=false;this.view.cam.locked=true;this.view.cam.Track(this.game.me,true);}
+        if(key==89){this.view.cam.locked=!this.view.cam.locked;this.view.cam.Track(this.game.me,true);}
+        if(key==70){this.game.Scout(this.view.cam.GroundX(this.view.mx,this.view.my),this.view.cam.WorldY(this.view.my));}
+        if(key==90){
+            Camera cam=this.view.cam;
+            if(cam.Mini(this.view.mx,this.view.my)){this.game.MarkTarget(cam.MiniX(this.view.mx),cam.MiniY(this.view.my),true);}
+            else if(this.view.OnGround() && !this.view.board){this.game.MarkHero(this.view.PickTarget(this.game,true));}
+            return;
+        }
+        if(key==71){
+            Camera cam=this.view.cam;
+            int row=this.view.CampRow();
+            if(row>=0){Fighter target=this.game.CampUnit(row);this.game.Rally(target.x,target.y);}
+            else if(cam.Mini(this.view.mx,this.view.my)){this.game.Rally(cam.MiniX(this.view.mx),cam.MiniY(this.view.my));}
+            else {this.game.Rally(cam.GroundX(this.view.mx,this.view.my),cam.WorldY(this.view.my));}
+        }
+        if(key==65 && !this.view.board && this.view.skill<0 && !this.view.aiming){
+            this.view.range=true;this.attackPressed=this.game.tick;
+        }
+        if(key>=37 && key<=40){this.pan[key-37]=true;this.view.cam.locked=false;}
+        if(key==83){this.steering=false;this.view.aiming=false;this.game.Stop();}
+        if(key==66 && this.game.me.life>0){this.steering=false;this.game.RecallHome();}
+        if(key==49 || key==50){this.game.Buy(key-48);}
+        int slot=this.SpellKey(key);
+        if(slot>=0){
+            if(this.held[16] || this.held[160] || this.held[161]){this.SelectSkill(slot,true);return;}
+            this.view.skill=-1;this.view.aiming=false;
+            this.game.Cast(slot,this.view.cam.GroundX(this.view.mx,this.view.my),this.view.cam.WorldY(this.view.my));
+        }
+    }
+    void Pointer(GuiHost h){this.view.mx=h.MouseX()-this.view.ox;this.view.my=h.MouseY()-this.view.oy;}
+    void GroundOrder(int button,bool forceMove){
+        this.steering=false;
+        if(!this.view.OnGround() || this.game.me.life<=0 || this.view.board || this.view.shop){return;}
+        bool attack=button==0 && this.view.range;
+        Fighter pick=forceMove?null:this.view.PickTarget(this.game,false);
+        Camera cam=this.view.cam;
+        this.game.Order(cam.GroundX(this.view.mx,this.view.my),cam.WorldY(this.view.my),pick,attack);
+        this.steering=pick==null && !attack;
+    }
+    void Steer(){
+        if(!this.steering || !this.view.OnGround()){return;}
+        Camera cam=this.view.cam;
+        double x=cam.GroundX(this.view.mx,this.view.my);double y=cam.WorldY(this.view.my);
+        if(this.game.moving && Math.Abs(x-this.game.aimX)<0.5 && Math.Abs(y-this.game.aimY)<0.5){return;}
+        this.game.Move(x,y);
+    }
+    void ReleaseAttack(bool active){
+        if(this.view.range && this.attackPressed>=0 && this.game.tick-this.attackPressed<=9 && active){
+            this.GroundOrder(0,false);
+        }
+        this.view.range=false;this.attackPressed=-1;
+    }
+    void SkillClick(int slot){
+        if(this.view.PickLearn(this.game.me,slot)){this.view.skill=-1;this.game.Learn(slot);}
+        else{this.SelectSkill(slot,false);}
+    }
+    public void Event(GuiHost h,int kind,int key){
+        if(this.capture!=""){return;}
+        this.Pointer(h);
+        // Win32 sends a synthetic move at (-10000,-10000) on mouse leave.
+        // Keep hover cleared, but never feed that position into an active drag.
+        if(kind==1 && h.CanvasMouseX()==-10000 && h.CanvasMouseY()==-10000){return;}
+        if(key==9 && (this.state==1 || this.state==5) && (kind==4 || kind==5)){
+            this.view.board=kind==4 && !this.view.shop;
+            if(this.view.board){this.view.skill=-1;this.view.aiming=false;this.steering=false;this.dragging=false;}
+            return;
+        }
+        if(kind==2 || (kind==4 && key!=65)){this.attackPressed=-1;}
+        if(kind==5 && key>=0 && key<256){this.held[key]=false;}
+        if(kind==5 && key==65 && this.state==1){
+            this.ReleaseAttack(h.WindowActive());return;
+        }
+        if(kind==5 && this.view.skill>=0 && this.view.hold && this.SpellKey(key)==this.view.skill){
+            if(h.WindowActive()){this.ConfirmSkill();}else{this.view.skill=-1;}
+            return;
+        }
+        if(kind==4 && !h.App().IsKeyHandled()){
+            if(key>=0 && key<256){
+                if(this.held[key]){return;}
+                this.held[key]=true;
+            }
+            int slot=this.SpellKey(key);
+            if(slot>=0 && this.state==1 && !this.view.shop && !this.view.board && Zan.Gui.Backend.Modifiers.HasCtrl(h.App().window.EventMods())){
+                this.view.skill=-1;this.game.Learn(slot);return;
+            }
+            if(slot>=0 && this.state==1 && !this.view.shop && Zan.Gui.Backend.Modifiers.HasShift(h.App().window.EventMods())){
+                this.SelectSkill(slot,true);return;
+            }
+            this.Key(key);return;
+        }
+        if(this.state==4){
+            int control=this.view.GalleryKey();
+            if(kind==2 && key==0 && control!=0){this.Key(control);return;}
+            this.view.gallery.Pointer(kind,key,this.view.mx,this.view.my);return;
+        }
+        if(kind==5 && key>=37 && key<=40){this.pan[key-37]=false;}
+        if(kind==13 && (this.state==1 || this.state==5) && !this.view.shop){this.view.cam.Wheel(key);return;}
+        if(kind==3){this.steering=false;this.dragging=false;}
+        if(kind!=2 && !(kind==1 && (this.steering || this.dragging))){return;}
+        int x=this.view.mx;int y=this.view.my;
+        if(this.state==0 && kind==2){
+            if(key==0 && this.view.PickPage()){this.Key(78);return;}
+            if(key==0 && this.view.PickTempo()){this.Key(75);return;}
+            if(key==0 && this.view.PickGallery()){this.Key(73);return;}
+            int seat=this.view.PickSeat(this.game);
+            if(seat>=0){this.Cycle(seat,key==0?1:-1);this.sounds.Play("click");return;}
+        }
+        if(this.state==0 && kind==2 && key!=0){
+            int pick=this.view.PickHero();
+            if(pick>=0){this.view.enemyPick=pick==this.view.enemyPick?-1:pick;this.Configure(this.game.me.heroId,this.game.blueSize,this.game.redSize);this.sounds.Play("click");}
+            return;
+        }
+        if(this.state==0 && kind==2 && key==0){
+            int hero=this.view.PickHero();int blue=this.view.PickSize(0);int red=this.view.PickSize(1);int level=this.view.PickLevel();
+            if(this.view.PickPractice()){this.view.practice=!this.view.practice;}
+            else if(level>=0){this.view.level=level;this.Stats();}
+            else if(hero>=0 || blue>0 || red>0){this.Configure(hero>=0?hero:this.game.me.heroId,blue>0?blue:this.game.blueSize,red>0?red:this.game.redSize);}
+            else{return;}
+            this.sounds.Play("click");return;
+        }
+        if(this.state!=1 || this.view.board){return;}
+        if(this.view.shop){
+            if(kind==2 && key==0){
+                int branch=this.view.PickImprint();
+                if(branch>=0 && this.game.CanImprint(this.game.me)){this.game.Imprint(this.game.me,branch);return;}
+                int recipe=this.view.PickRecipe();
+                if(recipe>=0){this.game.Craft(recipe);}else{this.game.Buy(this.view.PickItem());}
+            }
+            return;
+        }
+        Camera cam=this.view.cam;
+        if(kind==2 && key==0 && this.view.PickSkill()>=0){
+            this.SkillClick(this.view.PickSkill());return;
+        }
+        if(this.view.skill>=0){
+            if(kind==2){
+                if(key==0){this.ConfirmSkill();}else{this.view.skill=-1;}
+            }
+            return;
+        }
+        if(this.view.aiming){
+            if(kind==2){
+                this.view.aiming=false;
+                if(key==0 && x>=0 && x<1280 && y>=0 && y<612 && !cam.Mini(x,y)){this.game.Activate(this.game.me,2,cam.GroundX(x,y),cam.WorldY(y));}
+            }
+            return;
+        }
+        if(kind==2){this.steering=false;this.dragging=false;}
+        if(this.dragging || cam.Mini(x,y)){
+            if(kind==2 && key!=0){this.game.Move(cam.MiniX(x),cam.MiniY(y));}
+            else if(!this.steering){this.dragging=true;cam.Look(x,y);}return;
+        }
+        if(y>=613 && x<1062){
+            if(kind!=2 || key!=0){return;}
+            if(x>=983){this.game.Scout(this.game.me.x,this.game.me.y);return;}
+            if(x>=726 && x<970){
+                int slot=this.view.PickSlot();
+                if(y>=692 && x<920){this.game.Drink(x<818?0:1);}
+                else if(slot>=0 && this.game.me.forged[slot]){
+                    if(slot==2 && this.game.me.relicCD[slot]==0 && this.game.me.life>0){this.view.aiming=true;this.steering=false;this.dragging=false;}
+                    else{this.game.Activate(this.game.me,slot,0,0);}
+                }else{this.Key(80);}
+            }
+            return;
+        }
+        if(kind==2){this.GroundOrder(key,key!=0 && Zan.Gui.Backend.Modifiers.HasCtrl(h.App().window.EventMods()));}
+        else{this.Steer();}
+    }
+    void Advance(){
+        this.game.Step();
+        if(this.game.me.life<=0){this.steering=false;this.view.aiming=false;this.view.skill=-1;}
+        if(this.view.skill>=0 && this.game.cd[this.view.skill]>Battle.Buffer){this.view.skill=-1;}
+        if(this.game.result!=0){
+            if(!this.game.practice){
+                string id="hero_"+Convert.ToString(this.game.me.heroId)+"_";
+                this.profile.Add(id+"plays",1);this.profile.Add(id+"kills",this.game.kills);this.profile.Add(id+"deaths",this.game.deaths);
+                if(this.game.result==1){
+                    this.profile.Add(id+"wins",1);this.profile.Add("wins",1);
+                    this.view.record=this.profile.SubmitLowest(this.RecordKey(),(long)(this.game.tick/50));
+                }
+                this.profile.Save();this.Stats();
+            }
+            if(this.capture==""){this.sounds.Play(this.game.result==1?"success":"fail");}
+            this.game.sound=0;this.Change(3);
+        }
+    }
+    public void FixedUpdate(GuiHost h,int dt){
+        if(this.state==5 && this.capture==""){this.ReviewStep();return;}
+        if(this.state==4 && this.capture==""){this.view.gallery.Step();return;}
+        if(this.state==1 && this.capture==""){
+        long start=this.trace?Stopwatch.GetMilliseconds():0;
+        this.Advance();Camera cam=this.view.cam;
+        if(this.trace){this.TraceSlow("logic",start);}
+        cam.Sample(1.0);
+        int dx=(this.pan[2]?1:0)-(this.pan[0]?1:0);int dy=(this.pan[3]?1:0)-(this.pan[1]?1:0);
+        if(dx!=0 || dy!=0){cam.Center(cam.x+dx*16/cam.zoom,cam.y+dy*21/cam.zoom);}
+        cam.Track(this.game.me,false);
+        if(this.game.tick%2==0){this.Steer();}
+    }}
+    // The replay drives the same movement and combat commands as live play.
+    void Replay(GuiHost h){
+        if(this.frames>=900){h.RequestStop();return;}
+        if(this.frames>=450 && this.frames<600){
+            int n=this.frames-450;
+            if(n==0){
+                this.game=new Battle(4,4,3);this.game.OpenSkills();this.game.difficulty=2;this.Change(1);this.game.Buy(1);
+                this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+                this.view.cam.zoom=1.17;this.view.cam.locked=false;
+                Fighter crab=this.game.CampUnit(0);this.game.Move(crab.x,crab.y);this.game.Rally(crab.x,crab.y);
+                for(int j=0;j<1250 && this.game.me.Distance(crab.x,crab.y)>360;j++){this.Advance();}
+                this.view.cam.Center(crab.x-60,crab.y+60);
+            }
+            Fighter c=this.game.CampUnit(0);
+            if(n==14){this.game.Go(c.x,c.y);}
+            if(n==36){this.game.Cast(0,c.x,c.y);}
+            if(n==48){this.game.Cast(2,c.x+102,c.y+88);}
+            if(n==53){this.game.Go(c.x,c.y);}
+            if(n==73){this.game.Cast(3,c.x,c.y);}
+            if(n==92){this.game.Cast(1,c.x,c.y);}
+            if(n==108 && c.life>0){this.game.Cast(0,c.x,c.y);}
+            this.Advance();this.Advance();this.view.clock=this.game.tick;return;
+        }
+        int frame=this.frames%150;
+        bool middle=this.frames>=300;
+        if(frame==0){
+            this.game=new Battle(this.frames>=600?(this.frames>=750?6:5):(middle?2:(this.frames==0?0:3)),middle?5:(this.frames==0?3:2),this.frames==0?3:5);this.game.difficulty=2;this.Change(1);
+            if(middle){this.game.FullLoadout();}else{this.game.OpenSkills();this.game.Buy(this.frames==150?3:1);}
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=this.frames>=600?1.26:(middle?1.03:1.27);
+            int lane=middle?2:0;
+            this.game.Move(this.game.valley.X(lane,8),this.game.valley.Y(lane,8));
+            Fighter enemy=this.game.Hero(1,middle?2:0);
+            for(int j=0;j<1300 && this.game.me.Distance(enemy.x,enemy.y)>600;j++){this.Advance();}
+            this.view.cam.Track(this.game.me,true);
+        }
+        Fighter hero=this.game.me;Fighter rival=this.game.Hero(1,middle?2:0);
+        if(middle && frame==38){this.game.MarkTarget(rival.x,rival.y,false);}
+        if(middle && frame==49){this.game.Activate(hero,2,rival.x,rival.y);}
+        if(middle && frame==56){this.Key(67);this.Key(88);}
+        if(frame==18){this.game.Scout(rival.x,rival.y);}
+        if(frame==29 && hero.style!=3){this.game.Cast(0,rival.x,rival.y);}
+        if(frame==42){this.game.Go(rival.x,rival.y);}
+        if(frame==52 && hero.style==3){this.game.Cast(0,rival.x,rival.y);}
+        if(frame==54){this.game.Cast(1,hero.x,hero.y);}
+        if(frame==68){this.game.Cast(3,rival.x,rival.y);}
+        if(frame==80){this.game.Cast(2,hero.x-120,hero.y+85);}
+        if(frame==91){this.game.Go(rival.x,rival.y);}
+        if(frame==113 && rival.life>0){this.game.Cast(0,rival.x,rival.y);}
+        for(int step=0;step<2;step++){this.Advance();this.view.cam.Track(hero,false);}
+        this.view.clock=this.game.tick;
+    }
+    // One recorded frame per combat step, scripted player input and live opponents.
+    void TeamDemo(int n){
+        if(n==0){
+            this.game=new Battle(2,5,5,1,new int[]{0,2,4,1,7,0,3,5,6,7});
+            this.Change(1);this.game.difficulty=2;this.game.FullLoadout();this.game.pearl=850;
+            int[] distance=new int[]{112,78,129,188,200};int[] offset=new int[]{0,92,-112,149,-35};
+            for(int team=0;team<2;team++){
+                int dir=1-2*team;
+                for(int j=0;j<5;j++){
+                    Fighter f=this.game.Hero(team,j);f.marker=8;
+                    f.x=2400+dir*(-distance[j]+offset[j])*0.71;f.y=2272+dir*(distance[j]+offset[j])*0.71;
+                    f.Turn(dir,-dir);f.heading=f.wanted;f.SavePose();
+                }
+            }
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;this.view.cam.zoom=1.02;
+            this.view.cam.locked=false;this.view.cam.Center(2400,2260);
+        }
+        Fighter hero=this.game.me;Fighter enemy=this.game.Hero(1,0);
+        if(n==3){this.game.Cast(0,enemy.x,enemy.y);}
+        if(n==11){this.game.Cast(3,enemy.x,enemy.y);}
+        if(n==17){this.game.Activate(hero,1,hero.x,hero.y);}
+        if(n==26){this.game.Cast(2,hero.x-128,hero.y-70);}
+        if(n==31){this.game.Cast(1,hero.x,hero.y);}
+        if(n==42){this.game.Go(enemy.x,enemy.y);}
+        if(n==67){this.game.Activate(hero,2,enemy.x,enemy.y);}
+        if(n==86){this.game.Activate(hero,0,hero.x,hero.y);}
+    }
+    void FallDemo(){
+        bool second=this.frames>=224;int n=this.frames-(second?224:0);
+        if(n==0){
+            this.game=new Battle(second?3:0,1,1,second?5:4);
+            this.Change(1);this.game.OpenSkills();this.game.pearl=850;this.game.difficulty=0;
+            Fighter a=this.game.me;Fighter b=this.game.Hero(1,0);
+            a.x=2305;a.y=2304;b.x=2495;b.y=2240;
+            a.Turn(190,-64);b.Turn(-190,64);
+            a.heading=a.wanted;b.heading=b.wanted;a.SavePose();b.SavePose();
+            b.cast=400;a.reload=180;
+            if(second){a.life=39;a.barrier=24;a.barrierTime=70;}
+            else{
+                b.life=39;
+                Fighter guard=this.game.units[this.game.troopStart+9];
+                guard.x=2398;guard.y=2273;guard.life=26;guard.speed=0;guard.SavePose();
+            }
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=1.96;this.view.cam.locked=false;this.view.cam.Center(second?2300:2460,second?2324:2224);
+            this.view.mx=300;this.view.my=302;
+        }
+        Fighter player=this.game.me;Fighter enemy=this.game.Hero(1,0);
+        if(n==13){
+            if(second){this.game.BotCast(enemy,0,player.x,player.y,0);}
+            else{this.game.Cast(0,enemy.x,enemy.y);}
+        }
+        if(second && n==24){enemy.cast=400;}
+        if(second && (n==236 || n==303)){this.Key(80);}
+        if(second && n==265){this.Key(50);}
+        this.Advance();this.view.clock=this.game.tick;
+        if(player.returned>0){this.view.cam.Center(player.x,player.y-32);}
+    }
+    void SiegeDemo(int frame){
+        bool push=frame>=180;int n=frame-(push?180:0);
+        if(n==0){
+            this.game=new Battle(0,1,1,4);this.Change(1);
+            Battle g=this.game;g.pearl=900;g.difficulty=0;g.Learn(0);g.notice=0;g.Stop();
+            g.Hero(1,0).cast=900;
+            Fighter tower=g.units[7];
+            double x=push?tower.x:2400;double z=push?tower.y:2272;
+            g.me.x=x-(push?145:123);g.me.y=z+(push?67:43);
+            g.me.Turn(x-g.me.x,z-g.me.y);g.me.heading=g.me.wanted;g.me.SavePose();
+            for(int i=0;i<(push?3:6);i++){
+                int side=i/3;int j=i%3;int dir=1-2*side;
+                Fighter pawn=g.units[g.troopStart+6+side*9+j];
+                pawn.x=x-dir*(j==2?79:22);pawn.y=z+(j==0?-36:(j==1?30:-69));pawn.marker=8;
+                if(push){
+                    pawn.x=x+(j==0?-39:(j==1?25:-93));pawn.y=z+(j==0?22:(j==1?39:-39));
+                }
+                if(i==3){pawn.life=57;}
+                pawn.Turn(push?x-pawn.x:dir,push?z-pawn.y:0);pawn.heading=pawn.wanted;pawn.SavePose();
+            }
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=push?1.63:1.98;this.view.cam.locked=false;this.view.cam.Center(x-(push?49:21),z-(push?44:52));
+            this.view.mx=273;this.view.my=228;
+            if(push){tower.life=510;g.Order(x,z,tower,false);}
+        }
+        if(!push && n==18){
+            Fighter target=this.game.units[this.game.troopStart+15];this.game.Order(target.x,target.y,target,false);
+        }
+        if(push && n==58){this.game.me.marked=90;}
+        this.Advance();this.view.clock=this.game.tick;
+    }
+    void ConvoyDemo(int frame){
+        bool push=frame>=300;int n=frame%300;
+        if(n==0){
+            this.game=new Battle(0,1,1,4);this.Change(1);
+            Battle g=this.game;g.pearl=900;g.difficulty=0;g.Learn(0);g.Stop();
+            g.Hero(1,0).cast=900;g.tick=2*g.WavePeriod();
+            while(g.units.Count>g.troopStart){g.units.RemoveAt(g.units.Count-1);}
+            if(!push){
+                for(int i=3;i<=7;i+=4){g.units[i].life=0;g.units[i].brokenAt=g.tick-100;}
+            }
+            g.Wave();
+            Fighter tower=g.units[7];double x=push?tower.x:2400;double z=push?tower.y:2272;
+            g.me.x=x+(push?58:-192);g.me.y=z+(push?103:50);
+            if(!g.valley.Open(g.me.x,g.me.y)){throw new Exception("Invalid archer staging");}
+            g.me.Turn(x-g.me.x,z-g.me.y);g.me.heading=g.me.wanted;g.me.SavePose();
+            for(int i=0;i<(push?3:6);i++){
+                int side=i/3;int j=i%3;int dir=1-2*side;
+                Fighter pawn=g.units[g.troopStart+6+side*9+j];
+                pawn.x=x-dir*(j==0?27:(j==1?22:132));pawn.y=z+(j==1?42:-40);
+                if(push){
+                    pawn.x=x-(j==2?223:(j==0?161:94));
+                    pawn.y=z+(j==0?54:(j==1?143:112));pawn.marker=12;
+                }
+                if(!g.valley.Open(pawn.x,pawn.y)){throw new Exception("Invalid lane staging");}
+                if(i==5){pawn.life=93;}
+                pawn.Turn(push?x-pawn.x:dir,push?z-pawn.y:0);pawn.heading=pawn.wanted;pawn.SavePose();
+            }
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=push?1.65:1.98;this.view.cam.locked=false;this.view.cam.Center(x-(push?101:0),z-(push?16:26));
+            this.view.mx=213;this.view.my=228;
+            // Leave the tower within the third cart shot after the front soldier falls.
+            if(push){tower.life=445;g.Order(x,z,tower,false);}
+        }
+        if(!push && n==62){
+            for(int i=this.game.troopStart;i<this.game.units.Count;i++){
+                Fighter cart=this.game.units[i];
+                if(cart.IsCannon() && cart.lane==2 && cart.side==1){this.game.Order(cart.x,cart.y,cart,false);break;}
+            }
+        }
+        this.Advance();this.view.clock=this.game.tick;
+        if(n==0){
+            if(this.game.me.Points()>0){this.game.Learn(1);}
+            this.game.notice=0;
+        }
+    }
+    // Staged lane positions. All orders, shots, rewards and lock changes use Step().
+    Fighter[] targets=new Fighter[3];
+    void BatteryDemo(int frame){
+        bool push=frame>=200;int n=push?frame-200:frame;
+        if(n==0){
+            this.game=new Battle(0,1,1,4);this.Change(1);
+            Battle g=this.game;g.pearl=900;g.difficulty=0;g.Stop();
+            Fighter defender=g.Hero(1,0);defender.cast=900;
+            Fighter tower=g.units[push?7:3];double x=tower.x;double z=tower.y;
+            g.me.x=x+(push?-141:87);g.me.y=z+(push?90:49);
+            if(!g.valley.Open(g.me.x,g.me.y)){throw new Exception("Invalid approach");}
+            if(push){
+                g.tick=2180;g.rules.Grow(g.me);g.rules.Grow(g.me);g.rank=3;
+                defender.x=x-173;defender.y=z+5;
+                if(!g.valley.Open(defender.x,defender.y)){throw new Exception("Invalid defender position");}
+                defender.Turn(1,2);defender.heading=defender.wanted;defender.SavePose();
+                g.Order(x,z,tower,false);
+            }else{g.Learn(0);g.notice=0;}
+            g.me.Turn(push?141:1,push?-90:-1);g.me.heading=g.me.wanted;g.me.SavePose();
+            for(int j=0;j<3;j++){
+                Fighter pawn=g.units[g.troopStart+(push?6:15)+j];this.targets[j]=pawn;
+                pawn.marker=12;
+                if(push){
+                    pawn.x=x+(j==2?-14:(j==0?-45:36));pawn.y=z+(j==2?111:(j==0?10:31));
+                }else{
+                    pawn.x=x+235+86*j;pawn.y=z-52-62*j;pawn.life=80;
+                }
+                if(!g.valley.Open(pawn.x,pawn.y)){throw new Exception("Invalid tower approach");}
+                pawn.Turn(x-pawn.x,z-pawn.y);pawn.heading=pawn.wanted;pawn.SavePose();
+            }
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=push?1.52:1.66;this.view.cam.locked=false;
+            this.view.cam.Center(x+(push?-107:117),z-(push?13:35));
+            this.view.mx=251;this.view.my=224;
+        }
+        Battle match=this.game;
+        if(!push){
+            int i=Math.Min(2,n/40);Fighter v=this.targets[i];
+            this.view.mx=this.view.cam.AtX(v.x,v.y,22);this.view.my=this.view.cam.AtY(v.y,22);
+            if(n<120 && n%40==14){match.Order(v.x,v.y,v,false);}
+            if(n<140 && n%40==39){match.Stop();}
+            if(n==130){match.Move(match.units[3].x+246,match.units[3].y-148);}
+        }else{
+            Fighter fort=match.units[7];Fighter foe=match.Hero(1,0);
+            if(n==52){match.Order(foe.x,foe.y,foe,false);}
+            if(n==77 || n==286){match.Order(fort.x,fort.y,fort,false);}
+            if(n==218){
+                match.Stop();match.Cast(2,fort.x-279,fort.y+126);
+            }
+            if(n==256){match.Cast(1,match.me.x,match.me.y);}
+            if(n==65){this.view.mx=this.view.cam.AtX(fort.x,fort.y,89);this.view.my=this.view.cam.AtY(fort.y,89);}
+            if(n==207){this.view.mx=251;this.view.my=224;}
+        }
+        this.Advance();this.view.clock=match.tick;
+    }
+    void VolleyDemo(int frame){
+        int scene=frame/150;int n=frame%150;
+        if(scene==3){this.TeamDemo(n);this.Advance();this.view.clock=this.game.tick;return;}
+        if(n==0){
+            int[] picks=new int[10];picks[1]=6;picks[2]=1;
+            this.game=new Battle(scene==0?0:(scene==1?5:1),scene==2?3:1,1,4,picks);
+            this.Change(1);Battle g=this.game;g.pearl=900;g.Stop();
+            Fighter a=g.me;Fighter b=g.Hero(1,0);
+            if(scene==2){
+                a.x=2220;a.y=2350;b.x=2400;b.y=2272;b.cast=66;
+                for(int i=1;i<=2;i++){
+                    Fighter mate=g.Hero(0,i);mate.x=2297;mate.y=2272+(i==1?-32:32);
+                    mate.spell=86;mate.reload=22;mate.Turn(103,b.y-mate.y);mate.heading=mate.wanted;mate.SavePose();
+                }
+                g.MarkHero(b);
+            }else{
+                g.OpenSkills();b.cast=170;
+                a.x=scene==0?2325:2480;a.y=scene==0?2230:2320;
+                b.x=4800-a.x;b.y=4544-a.y;
+                g.Go(b.x,b.y);
+            }
+            a.Turn(b.x-a.x,b.y-a.y);a.heading=a.wanted;a.SavePose();
+            b.Turn(a.x-b.x,a.y-b.y);b.heading=b.wanted;b.SavePose();
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=scene==2?1.73:1.98;this.view.cam.locked=false;
+            this.view.cam.Center(scene==2?2340:2400,2235);this.view.mx=215;this.view.my=180;
+        }
+        Battle match=this.game;Fighter foe=match.Hero(1,0);
+        if(scene==1 && n==17){match.Cast(1,match.me.x,match.me.y);}
+        if(scene!=2 && n==94){match.Cast(0,foe.x,foe.y);}
+        if(scene==2 && n==53){match.Go(foe.x,foe.y);}
+        this.Advance();this.view.clock=match.tick;
+    }
+    void FootworkDemo(int frame){
+        int scene=frame/150;int n=frame%150;
+        if(n==0){
+            this.game=new Battle(scene==0?1:(scene==1?3:(scene==2?4:8)),1,1,scene==1?4:1);
+            this.Change(1);Battle g=this.game;g.pearl=900;g.difficulty=0;g.OpenSkills();
+            Fighter a=g.me;Fighter b=g.Hero(1,0);
+            double dir=scene==1?-1.0:1.0;
+            a.x=2400-dir*(scene==3?105:115);a.y=2272+(scene==2?-48:37);
+            b.x=2400+dir*(scene==3?150:53);b.y=2272+(scene==2?33:-19);
+            if(scene==3){a.x=2334;a.y=2350;b.x=2498;b.y=2174;}
+            a.Turn(b.x-a.x,b.y-a.y);a.heading=a.wanted;a.SavePose();
+            b.Turn(a.x-b.x,a.y-b.y);b.heading=b.wanted;b.SavePose();
+            b.cast=scene==3?68:155;
+            if(scene==0){b.barrier=63;b.barrierTime=110;}
+            if(scene==3){
+                for(int s=0;s<2;s++){
+                    for(int j=0;j<3;j++){
+                        Fighter pawn=g.units[g.troopStart+6+9*s+j];
+                        double ahead=(2*s-1)*(121+(j==2?59:0));double cross=j==2?0:(j==0?-26:26);
+                        pawn.x=2400+ahead+cross;pawn.y=2272-ahead+cross;
+                        pawn.marker=9;pawn.Turn(1-2*s,2*s-1);pawn.heading=pawn.wanted;pawn.SavePose();
+                    }
+                }
+                g.Stop();
+            }else{g.Go(b.x,b.y);}
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=scene==3?1.56:1.98;this.view.cam.locked=false;
+            this.view.cam.Center(2400,2242);this.view.mx=230;this.view.my=190;
+        }
+        Battle match=this.game;Fighter hero=match.me;Fighter foe=match.Hero(1,0);
+        if(scene==0 && n==106){match.Cast(1,hero.x,hero.y);}
+        if(scene==1 && n==89){match.Cast(0,foe.x,foe.y);}
+        if(scene==2 && n==98){match.Cast(0,foe.x,foe.y);}
+        if(scene==3 && n==58){match.Order(foe.x,foe.y,null,true);}
+        if(scene==3 && n==103){match.Cast(1,hero.x,hero.y);}
+        this.Advance();this.view.clock=match.tick;
+    }
+    // Scripted inputs and placements for visual regression. The final scene
+    // switches to TeamDemo's live expert bots. All damage runs through Step.
+    void TelegraphDemo(int frame){
+        int scene=frame/150;int n=frame%150;
+        if(scene==3){this.TeamDemo(n);this.Advance();this.view.clock=this.game.tick;return;}
+        if(n==0){
+            this.game=new Battle(scene==0?4:(scene==1?6:2),1,1,scene==0?0:(scene==1?5:4));
+            this.Change(1);Battle g=this.game;g.pearl=900;g.OpenSkills();g.Stop();
+            Fighter a=g.me;Fighter b=g.Hero(1,0);
+            a.x=scene==1?2340:2290;a.y=2310;b.x=scene==1?2560:2510;b.y=2220;
+            if(scene==1){a.life-=160;}
+            a.Turn(b.x-a.x,b.y-a.y);a.heading=a.wanted;a.SavePose();
+            b.Turn(a.x-b.x,a.y-b.y);b.heading=b.wanted;b.SavePose();b.cast=500;
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=scene==0?1.69:(scene==1?1.36:1.43);this.view.cam.locked=false;
+            this.view.cam.Center(2400,2240);this.view.mx=230;this.view.my=190;
+        }
+        Battle match=this.game;Fighter hero=match.me;Fighter foe=match.Hero(1,0);
+        if(scene==0){
+            if(n==12){match.BotCast(foe,0,hero.x,hero.y,2);}
+            if(n==30){match.Cast(2,2240,2190);}
+            if(n==54){this.view.mx=this.view.cam.XZ(foe.x,foe.y);this.view.my=this.view.cam.Y(foe.y);this.SelectSkill(0,true);}
+            if(n==73){this.view.skill=-1;match.Cast(0,foe.x,foe.y);}
+            if(n==88){match.Cast(3,foe.x,foe.y);}
+        }else if(scene==1){
+            if(n==9){match.BotCast(foe,3,hero.x,hero.y,2);}
+            if(n==21){match.Cast(3,2451,2266);}
+            if(n==69){match.Cast(0,foe.x,foe.y);}
+            if(n==100){match.BotCast(foe,0,hero.x,hero.y,2);}
+            if(n==114){match.Cast(2,2440,2180);}
+        }else{
+            if(n==9){match.BotCast(foe,0,hero.x,hero.y,2);}
+            if(n==32){match.Cast(0,foe.x,foe.y);}
+            if(n==48){match.BotCast(foe,3,hero.x,hero.y,2);}
+            if(n==62){match.Cast(3,foe.x,foe.y);}
+            if(n==79){match.Cast(2,2400,2360);}
+            if(n==108){match.Cast(1,hero.x,hero.y);}
+        }
+        foe.cast=500;this.Advance();this.view.clock=match.tick;
+    }
+    void ShoreDemo(int frame){
+        int scene=frame/150;int n=frame%150;
+        if(scene==3){this.TeamDemo(n);this.Advance();this.view.clock=this.game.tick;return;}
+        if(n==0){
+            this.game=new Battle(scene==2?0:4,1,1,1);this.Change(1);
+            Battle g=this.game;g.OpenSkills();g.pearl=900;g.Stop();
+            double x=scene==0?g.valley.reedsX[6]:g.valley.CampX(scene-1);
+            double z=scene==0?g.valley.reedsY[6]:g.valley.CampY(scene-1);
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.locked=false;this.view.cam.zoom=scene==0?1.94:1.64;
+            this.view.cam.Center(x,z-32);this.view.mx=220;this.view.my=190;
+            Fighter a=g.me;a.x=x+(scene==0?138:-131);a.y=z+(scene==0?145:-78);
+            a.Turn(x-a.x,z-a.y);a.heading=a.wanted;a.SavePose();
+            if(scene==0){g.Go(x-30,z-33);}
+            if(scene==1){g.Go(x+75,z-53);}
+        }
+        Battle match=this.game;Fighter hero=match.me;
+        if(scene==0){
+            if(n==79){match.Cast(2,hero.x+153,hero.y+159);}
+            if(n==95){match.Go(match.valley.reedsX[6],match.valley.reedsY[6]);}
+        }else{
+            Fighter crab=match.CampUnit(scene-1);
+            if(scene==1 && n==66){match.Cast(2,crab.x-141,crab.y-81);}
+            if(n==(scene==1?79:3)){match.Go(crab.x,crab.y);}
+            if(n==(scene==1?105:20)){match.Cast(0,crab.x,crab.y);}
+            if(scene==2 && n==46){match.Cast(2,crab.x+72,crab.y-97);}
+            if(scene==2 && n==70){match.Cast(3,crab.x,crab.y);}
+        }
+        this.Advance();this.view.clock=match.tick;
+    }
+    void Showcase(GuiHost h){
+        if(this.frames>=600){h.RequestStop();return;}
+        if(this.shore){this.ShoreDemo(this.frames);return;}
+        if(this.telegraph){this.TelegraphDemo(this.frames);return;}
+        if(this.volley){this.VolleyDemo(this.frames);return;}
+        if(this.footwork){this.FootworkDemo(this.frames);return;}
+        if(this.battery){this.BatteryDemo(this.frames);return;}
+        if(this.convoy){this.ConvoyDemo(this.frames);return;}
+        if(this.siege){this.SiegeDemo(this.frames);return;}
+        if(this.falls){this.FallDemo();return;}
+        int scene=this.frames/150;int n=this.frames%150;
+        if(scene==3){this.TeamDemo(n);this.Advance();this.view.clock=this.game.tick;return;}
+        if(n==0){
+            this.game=new Battle(scene==0?3:(scene==1?0:5),1,1,scene==0?1:(scene==1?3:4));
+            this.Change(1);this.game.OpenSkills();this.game.pearl=850;
+            Fighter u=this.game.me;Fighter v=this.game.Hero(1,0);
+            u.x=2180;u.y=2384;v.x=2620;v.y=2160;u.marker=8;v.marker=8;
+            u.Turn(v.x-u.x,v.y-u.y);v.Turn(u.x-v.x,u.y-v.y);
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;this.view.cam.zoom=1.69;
+            this.view.cam.locked=false;this.view.cam.Center(2400,2230);this.view.mx=640;this.view.my=360;
+            if(scene==1){this.game.Buy(8);this.game.Drink(1);}
+            this.game.Go(v.x,v.y);
+        }
+        Fighter hero=this.game.me;Fighter enemy=this.game.Hero(1,0);
+        if(scene==0){
+            if(n==9){this.SelectSkill(2,true);}
+            if(n==25){this.view.skill=-1;}
+            if(n==2){this.game.Cast(1,hero.x,hero.y);}
+            if(n==25){this.game.Cast(2,enemy.x,enemy.y);}
+            if(n==30){this.game.Cast(0,enemy.x,enemy.y);}
+            if(n==34){this.game.Go(enemy.x,enemy.y);}
+            if(n==55){this.game.Cast(3,enemy.x,enemy.y);}
+        }else{
+            if(n==6){this.SelectSkill(0,true);}
+            if(n==24){this.view.skill=-1;}
+            if(n==29){this.SelectSkill(3,false);}
+            if(n==44){this.view.skill=-1;}
+            if(n==24){this.game.Cast(0,enemy.x,enemy.y);}
+            if(n==44){this.game.Cast(3,enemy.x,enemy.y);}
+            if(n==59){this.game.Cast(2,hero.x-136,hero.y+57);}
+            if(n==70){this.game.Go(enemy.x,enemy.y);}
+            if(n==83){this.game.Cast(1,hero.x,hero.y);}
+        }
+        if(this.view.skill>=0){
+            this.view.mx=this.view.cam.XZ(enemy.x,enemy.y);this.view.my=this.view.cam.Y(enemy.y);
+        }
+        this.Advance();this.view.clock=this.game.tick;
+    }
+    void AimCapture(int n){
+        int style=n==0?4:(n==1?5:(n==2?3:6));int slot=n==0?0:(n==1?3:(n==2?2:1));
+        this.game=new Battle(style,1,1,1);this.game.OpenSkills();this.Change(1);this.view.lineup=false;
+        this.view.practice=false;this.game.pearl=900;
+        Fighter a=this.game.me;Fighter b=this.game.Hero(1,0);
+        a.x=2260;a.y=2350;b.x=2490;b.y=2220;
+        if(n==2){a.x=2300;a.y=2230;}
+        a.Turn(b.x-a.x,b.y-a.y);b.Turn(a.x-b.x,a.y-b.y);
+        a.heading=a.wanted;b.heading=b.wanted;a.SavePose();b.SavePose();
+        this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+        this.view.cam.zoom=1.52;this.view.cam.Center(n==2?2260:2390,n==2?2160:2220);
+        this.view.mx=387+91*slot;this.view.my=655;
+        if(this.view.PickSkill()!=slot){throw new Exception("Skill icon mapping");}
+        this.SelectSkill(slot,false);this.Key(27);
+        if(this.view.skill>=0 || this.game.cd[slot]!=0 || this.state!=1){throw new Exception("Aim cancel");}
+        this.SelectSkill(slot,false);this.ConfirmSkill();
+        if(this.game.cd[slot]!=0){throw new Exception("HUD cast");}
+        if(n==0){this.held[16]=true;this.Key(81);this.held[16]=false;}
+        else{this.SelectSkill(slot,false);}
+        if(this.view.skill!=slot || this.view.hold!=(n==0)){throw new Exception("Aim activation");}
+        this.view.mx=n==2?this.view.cam.XZ(2120,2060):854;this.view.my=n==2?this.view.cam.Y(2060):358;
+    }
+    void PavingCapture(int scene){
+        this.game=new Battle(0,1,1,1);this.Change(1);Battle g=this.game;g.Stop();
+        int lane=scene%3;int pad=scene<3?4:12;
+        double x=g.valley.X(lane,pad);double z=g.valley.Y(lane,pad);
+        if(scene>=6){x=g.valley.X(lane,8);z=g.valley.Y(lane,8);}
+        g.me.x=x-94;g.me.y=z+45;g.me.SavePose();
+        this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+        this.view.cam.zoom=scene<6?1.31:1.02;this.view.cam.locked=false;
+        this.view.cam.Center(x,z-24);this.view.mx=158;this.view.my=205;
+    }
+    void OpeningCapture(int frame){
+        if(frame>=213){
+            if(frame%2==0){return;}
+            if(frame==215){
+                this.game.Hit(this.game.me,this.game.units[4],9999);
+                this.Change(3);return;
+            }
+            this.game=new Battle(0,3,3);this.Change(1);Battle g=this.game;
+            g.SetTempo(1);g.tick=g.TideTime()+1500;
+            g.OpenSkills();g.Stop();
+            Fighter core=g.units[4];
+            for(int j=1;j<=3;j++){
+                g.units[4+j].life=0;g.units[4+j].brokenAt=g.tick-2000;
+                Fighter rival=g.Hero(1,j-1);rival.x=3400;rival.y=1140+90*j;rival.SavePose();
+                Fighter pawn=g.units[g.troopStart+5+j];pawn.x=core.x-30-56*j;pawn.y=core.y+30+46*j;pawn.SavePose();
+                Fighter ally=g.Hero(0,j-1);ally.x=core.x-275+84*j;ally.y=core.y-56+89*j;ally.SavePose();
+            }
+            g.Hit(g.Hero(0,1),core,1400);g.Hit(g.units[g.troopStart+6],core,1240);
+            for(int k=0;k<31;k++){g.Hit(g.units[0],core,g.CoreErosion());}
+            g.Order(core.x,core.y,core,false);
+            for(int k=0;k<9;k++){g.Step();}
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=1.24;this.view.cam.locked=false;this.view.cam.Center(core.x-97,core.y+35);
+            this.view.mx=110;this.view.my=367;this.view.clock=g.tick;g.notice=0;
+            return;
+        }
+        if(frame>=209){
+            if(frame%2==0){return;}
+            bool escort=frame==209;
+            this.game=new Battle(0,3,3);this.Change(1);Battle g=this.game;
+            g.SetTempo(1);g.tick=g.SiegeTime()-10;
+            for(int n=0;n<10;n++){g.Step();}
+            g.OpenSkills();g.Hit(g.me,g.CampUnit(0),9999);
+            Fighter tower=g.units[7];Fighter pawn=g.units[g.troopStart+6];
+            double x=escort?2568:tower.x-127;double y=escort?2022:tower.y+86;
+            for(int n=0;n<3;n++){
+                Fighter p=g.units[g.troopStart+6+n];p.x=x-62*n;p.y=y+26*n;p.marker=10;p.SavePose();
+                Fighter h=g.Hero(0,n);h.x=x-168+n*86;h.y=y-42+n*87;h.Turn(140,-90);h.heading=h.wanted;h.SavePose();
+                if(escort){
+                    Fighter foe=g.units[g.troopStart+15+n];foe.x=x+106+51*n;foe.y=y-45*n;foe.marker=7;foe.SavePose();
+                }
+            }
+            for(int n=0;n<10;n++){g.Step();}
+            if(g.brain.AllyPush(g)!=tower || (g.brain.AllyWave(g,tower)==pawn)!=escort){throw new Exception("Escort marker");}
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=1.26;this.view.cam.locked=false;this.view.cam.Center(x+12,y-14);
+            this.view.mx=138;this.view.my=380;this.view.clock=g.tick;g.notice=0;
+            return;
+        }
+        if(frame>=203){
+            if(frame%2==0){return;}
+            this.game=new Battle(0,5,5);this.Change(1);Battle g=this.game;
+            g.SetTempo(1);g.tick=g.SiegeTime()-10;
+            for(int n=0;n<10;n++){g.Step();}
+            g.OpenSkills();
+            Fighter c=g.CampUnit(0);
+            if(!c.crowned){throw new Exception("Crown absent");}
+            g.me.x=c.x-168;g.me.y=c.y+132;g.me.Turn(168,-132);g.me.heading=g.me.wanted;g.me.SavePose();
+            Fighter rival=g.Hero(1,0);rival.x=c.x+190;rival.y=c.y-58;rival.SavePose();
+            Fighter mate=g.Support(0);mate.x=c.x-248;mate.y=c.y-42;mate.SavePose();
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=1.29;this.view.cam.locked=false;this.view.cam.Center(c.x,c.y-6);
+            this.view.mx=1140;this.view.my=20;
+            this.Key(71);
+            if(g.signal!=0){throw new Exception("Crown rally");}
+            g.notice=0;
+            if(frame==205){
+                g.Hit(g.me,c,1000);g.Hit(g.me,c,200);
+                for(int j=0;j<20;j++){g.Step();}
+            }
+            if(frame==207){
+                g.Hit(g.me,c,5000);
+                Fighter fort=g.units[7];Fighter troop=g.units[g.troopStart+6];
+                troop.x=fort.x-135;troop.y=fort.y+57;troop.SavePose();
+                g.me.x=fort.x-183;g.me.y=fort.y+165;g.me.SavePose();
+                this.view.cam.Center(fort.x-88,fort.y+42);this.view.cam.zoom=1.08;
+                if(g.SiegeBonus(fort)!=125){throw new Exception("Crown siege");}
+            }
+            this.view.clock=g.tick;return;
+        }
+        if(frame>=199){
+            if(frame%2==0){return;}
+            this.game=new Battle(0,5,5);this.Change(1);Battle g=this.game;
+            g.SetTempo(1);g.tick=g.SiegeTime()+499;
+            Fighter tower=g.units[7];
+            for(int i=0;i<3;i++){
+                Fighter hero=g.Hero(0,i);
+                hero.x=tower.x-260+i*64;hero.y=tower.y+200+i*34;
+                hero.SavePose();g.rules.Grow(hero);g.rules.Grow(hero);
+                Fighter troop=g.units[g.troopStart+6+i];
+                troop.x=tower.x-35-i*54;troop.y=tower.y+43+i*32;troop.SavePose();
+            }
+            g.rank=3;g.me.learned=7;
+            if(frame==199){g.Hit(g.me,g.Hero(1,0),5000);}
+            g.Step();g.notice=0;this.view.clock=g.tick;
+            if((g.brain.AllyPush(g)==tower)!=(frame==199)){throw new Exception("Push target");}
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=1.1;this.view.cam.locked=false;this.view.cam.Center(tower.x-148,tower.y+78);
+            this.view.mx=158;this.view.my=205;
+            return;
+        }
+        if(frame>=193){
+            if(frame%2==0){return;}
+            bool defend=frame==197;
+            this.PavingCapture(defend?2:5);
+            Battle g=this.game;g.SetTempo(1);g.tick=g.SiegeTime();this.view.clock=g.tick;
+            g.Learn(0);g.notice=0;g.holding=false;
+            Fighter tower=g.units[defend?3:7];
+            Fighter pawn=g.units[g.troopStart+(defend?15:6)];
+            pawn.x=tower.x+(defend?116:(frame==193?-250:-138));pawn.y=tower.y-74;pawn.SavePose();
+            if(g.SiegeBonus(tower)!=(frame==193?0:50)){throw new Exception("Siege range");}
+            this.view.cam.zoom=1.08;this.view.cam.Center(tower.x-42,tower.y-58);
+            return;
+        }
+        if(frame>=167){
+            if(frame%2==0){return;}
+            // Repeat the three cameras with only the ridge draws muted,
+            // then restore the first view to check render state recovery.
+            if(frame>=189){
+                if(frame==189){this.view.simpleShadows=this.view.scene.gpu;}
+                else{this.Key(119);}
+                if(frame==191 && (this.view.simpleShadows || !this.view.fullLight)){throw new Exception("F8 restore");}
+                frame=167;
+            }else if(frame>=181){
+                this.view.scene.banks.showRidges=frame==187;
+                frame=frame==187?167:frame-14;
+            }
+            if(frame>=173){
+                int stop=frame==173?6:(frame==175?8:(frame==177?300:321));
+                for(int i=stop>=300?300:0;i<=stop;i++){this.VolleyDemo(i);}
+                return;
+            }
+            this.PavingCapture(0);Battle g=this.game;
+            int mark=g.valley.Snap(frame==167?712:(frame==169?3260:3110),frame==167?2050:(frame==169?1910:3570));
+            g.me.x=g.valley.CenterX(mark);g.me.y=g.valley.CenterY(mark);g.me.SavePose();
+            this.view.cam.zoom=frame==167?1.42:1.38;
+            this.view.cam.Center(frame==167?614:(frame==169?3310:3152),frame==167?1976:(frame==169?1860:4290));
+            return;
+        }
+        if(frame>=157){
+            if(frame%2==0){return;}
+            this.PavingCapture(5);Battle g=this.game;
+            g.me.x=1410;g.me.y=2148;g.me.SavePose();
+            if(!g.valley.Open(g.me.x,g.me.y)){throw new Exception("Grove path");}
+            this.view.cam.zoom=frame==165?0.82:1.98;
+            this.view.cam.Center(1530,2075);
+            if(frame==159){g.tick+=39;}
+            if(frame==161 || frame==163){this.Key(119);}
+            return;
+        }
+        if(frame>=139){
+            if(frame%2==1){this.PavingCapture((frame-139)/2);}
+            return;
+        }
+        if(frame>=127){
+            if(frame%2==0){return;}
+            if(frame<=131){
+                this.ShoreDemo(0);Fighter enemy=this.game.Hero(1,0);
+                if(frame>=129){
+                    enemy.x=this.game.valley.reedsX[6];enemy.y=this.game.valley.reedsY[6];enemy.SavePose();
+                    enemy.exposed=frame==131?10:0;
+                    if(this.game.Visible(enemy)!=(frame==131)){throw new Exception("Brush sight");}
+                }
+            }else{
+                this.ShoreDemo(150);
+                if(frame==135){this.game.tick+=32;}
+            }
+            return;
+        }
+        if(frame>=123){
+            if(frame%2==1){
+                for(int i=0;i<=24;i++){this.TelegraphDemo(i);}
+                this.Key(119);
+                if(this.view.scene.gpu && this.view.fullLight!=(frame==125)){throw new Exception("Lighting toggle");}
+            }
+            return;
+        }
+        if(frame>=115){
+            if(frame%2==1){
+                int scene=(frame-115)/2;int stop=scene==0?24:(scene==1?26:(scene==2?97:23));
+                for(int i=0;i<=stop;i++){this.TelegraphDemo(scene*150+i);}
+                if(scene<2){
+                    Ripple alert=this.game.Danger();
+                    if(alert==null || alert.tag!=(scene==0?1:4)){throw new Exception("Telegraph missing");}
+                }
+            }
+            return;
+        }
+        if(frame>=109){
+            if(frame%2==1){
+                int stop=frame==109?12:(frame==111?385:431);
+                for(int i=frame==109?0:(frame==111?200:386);i<=stop;i++){this.BatteryDemo(i);}
+                Fighter tower=this.game.units[7];
+                if(frame==109 && this.game.FarmHint(this.targets[0],this.game.PendingDamage(this.game.me,this.targets[0]))!=2){throw new Exception("Missed farm window");}
+                if(frame==111 && (tower.lockOn!=this.game.me || tower.heat!=3)){throw new Exception("No tower escalation");}
+                if(frame==113 && (tower.lockOn==this.game.me || tower.heat!=0)){throw new Exception("Dash failed to leave tower range");}
+            }
+            return;
+        }
+        if(frame>=105){
+            if(frame%2==1){
+                int first=frame==105?0:300;
+                for(int i=0;i<=(frame==105?18:67);i++){this.ConvoyDemo(first+i);}
+                if(first==0){
+                    Fighter cart=this.game.units[this.game.troopStart+17];
+                    this.view.mx=this.view.cam.AtX(cart.x,cart.y,20);
+                    this.view.my=this.view.cam.AtY(cart.y,20);
+                    if(!cart.IsCannon() || this.view.PickTarget(this.game,false)!=cart){throw new Exception("Cart selection failed");}
+                }
+            }
+            return;
+        }
+        if(frame>=97){
+            int target=frame<99?15:(frame<101?86:(frame<103?257:370));
+            if(frame==97){this.SiegeDemo(0);}
+            if(frame==99){this.SiegeDemo(180);}
+            while(this.game.tick<target){this.SiegeDemo(this.game.tick+(frame<99?0:180));}
+            if(frame==99 && this.game.TowerShot(this.game.units[7])==null){throw new Exception("Missing turret shot");}
+            if(frame==103 && this.game.units[7].life>0){throw new Exception("Tower still alive");}
+            return;
+        }
+        if(frame>=89){
+            if(frame==89){
+                this.game=new Battle(7,5,1,1,new int[]{0,3,6,7,15,0,0,0,0,0});
+                this.game.pearl=900;this.view.cam.locked=false;this.view.cam.zoom=1.26;this.view.cam.Center(2400,2260);
+                Fighter enemy=this.game.Hero(1,0);enemy.x=2400;enemy.y=1990;enemy.cast=600;
+                for(int i=0;i<5;i++){
+                    Fighter h=this.game.Hero(0,i);h.x=2020+i*190;h.y=2270;
+                    h.Turn(enemy.x-h.x,enemy.y-h.y);h.heading=h.wanted+(i%2)*3.14159;
+                    h.SavePose();this.game.Hit(enemy,h,4000);
+                }
+            }
+            int target=frame<91?15:(frame<93?58:(frame<95?154:194));
+            while(this.game.tick<target){this.game.Step();}
+            return;
+        }
+        if(frame==79){
+            this.game=new Battle(0,1,1,2);this.view.practice=false;this.view.tempo=0;this.Change(1);
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.Track(this.game.me,true);
+            this.view.mx=762;this.view.my=339;
+            this.SelectSkill(0,true);this.Key(27);
+            if(this.game.me.Points()!=1 || this.game.cd[0]!=0){throw new Exception("Cancelled preview learned a skill");}
+            this.Key(65);this.ReleaseAttack(true);
+            if(!this.game.attackMove || this.view.range){throw new Exception("Quick attack move");}
+            this.game.Halt();
+        }
+        if(frame==81){
+            this.view.mx=402;this.view.my=638;
+            this.SkillClick(this.view.PickSkill());this.view.my=336;
+            if(!this.game.me.Knows(0) || this.game.cd[0]!=0 || this.game.me.Points()!=0){throw new Exception("Learn without cast");}
+            this.SelectSkill(3,true);
+            if(this.view.skill>=0){throw new Exception("Preview of locked ultimate");}
+        }
+        if(frame==83 || frame==85 || frame==87){
+            int level=frame==83?2:(frame==85?3:6);
+            if(level==3){this.game.Learn(2);}
+            while(this.game.me.level<level && this.game.result==0){this.game.Step();}
+            if(this.game.me.level!=level || this.game.me.Available(3)!=(level==6)){throw new Exception("Opening level progression");}
+        }
+    }
+    void OrderCapture(int frame){
+        if(frame==65){
+            this.game=new Battle(0,3,3,5);this.Change(1);this.game.pearl=900;
+            int[] xs=new int[]{2345,2225,2195,2450,2520,2585};
+            int[] ys=new int[]{2325,2235,2360,2255,2310,2170};
+            for(int i=0;i<6;i++){
+                Fighter f=this.game.units[this.game.heroStart+i];f.x=xs[i];f.y=ys[i];
+                f.Turn(i<3?1:-1,i<3?-0.6:0.6);f.heading=f.wanted;f.SavePose();
+                if(i>0){f.spell=40;f.escape=40;f.ultimateCD=40;f.shieldCD=40;}
+            }
+            this.view.cam=new Camera();this.view.cam.perspective=this.view.scene.gpu;
+            this.view.cam.zoom=1.48;this.view.cam.Center(2400,2250);
+            this.view.cam.locked=false;this.view.mx=450;this.view.my=538;this.Key(65);
+        }
+        if(frame==67){
+            this.GroundOrder(0,false);this.view.range=false;
+            if(!this.game.attackMove || this.steering){throw new Exception("Attack move binding");}
+            for(int j=0;j<10;j++){this.Advance();}
+            if(this.game.me.x>=2345 || this.game.me.reload==0){throw new Exception("Kiting");}
+        }
+        if(frame==69){
+            Camera cam=this.view.cam;Fighter b=this.game.Hero(1,1);
+            this.view.mx=cam.AtX(b.x,b.y,65);this.view.my=cam.AtY(b.y,65);
+            this.GroundOrder(1,true);
+            if(this.game.focus!=null || !this.steering || this.game.attackMove){throw new Exception("Force move");}
+            this.view.mx=cam.AtX(b.x,b.y,137);
+            this.view.my=cam.perspective?cam.AtY(b.y,137)-7:cam.Y(b.y)-cam.Scale(107)*4/5-5;
+            this.Steer();
+            if(this.game.focus!=null){throw new Exception("Drag picked unit");}
+            this.Key(83);
+            if(this.steering || !this.game.holding){throw new Exception("Stop binding");}
+            this.GroundOrder(1,false);this.Key(90);
+            if(this.game.focus!=b || this.game.priority!=b || this.game.holding || this.steering){throw new Exception("Health bar selection");}
+            this.view.mx=290;this.view.my=420;
+        }
+    }
+    public void Update(GuiHost h,int dt){
+        this.stage.Sync(h.App(),this.capture!="");
+        this.elapsed+=dt;this.updates++;this.view.clock=this.verifyReview?this.frames:this.elapsed/17;
+        if(this.impacts){this.Showcase(h);this.CombatAudio();return;}
+        if(this.exhibit){
+            if(this.eyeStudy){
+                if(this.frames>=270){h.RequestStop();return;}
+                int scene=this.frames/90;int frame=this.frames%90;
+                if(frame==0){
+                    this.Change(4);this.view.gallery=new Gallery(scene==0?0:(scene==1?5:9));
+                    this.view.gallery.Key(86);this.view.gallery.tick=scene==1?88:(scene==2?56:25);
+                    this.view.gallery.hero.side=scene==1?1:0;
+                }
+                Gallery closeup=this.view.gallery;
+                closeup.hero.wanted=-0.32*Math.Sin(frame*0.067);
+                closeup.action=frame>=38 && frame<49?2:0;
+                if(frame==61){closeup.Key(72);}
+                closeup.Step();closeup.Step();return;
+            }
+            if(this.headStudy){
+                if(this.frames>=60){h.RequestStop();return;}
+                this.Change(4);this.view.gallery=new Gallery(this.frames/4);
+                Gallery bust=this.view.gallery;
+                bust.lens.zoom=6.2;bust.pan=206;
+                double[] angles=new double[]{0.0,-0.62,1.57,2.84};
+                bust.hero.heading=angles[this.frames%4];bust.hero.wanted=bust.hero.heading;
+                bust.Step();return;
+            }
+            if(this.frames>=1125){h.RequestStop();return;}
+            int n=this.frames%75;
+            if(n==0){this.Change(4);this.view.gallery=new Gallery(this.frames/75);}
+            Gallery room=this.view.gallery;
+            room.hero.wanted=-0.55+n*0.0837758;room.hero.side=this.frames/75%2;
+            room.rotating=true;room.action=n<15?0:(n<57?1:2);
+            room.Step();room.Step();return;
+        }
+        if(this.reel){this.Replay(h);return;}
+        if(this.capture!=""){
+            if(this.frames>=(this.verifyReview?217:71) || this.updates>400){h.RequestStop();return;}
+            if(this.verifyReview && this.frames==25){this.sampleMatch=this.game;}
+            if(this.verifyReview && this.frames>=71){
+                if(this.frames>=79){this.OpeningCapture(this.frames);return;}
+                if(this.frames==71){
+                    this.view.lineup=false;this.Change(0);this.view.practice=true;this.view.enemyPick=12;
+                    this.picks=new int[]{0,8,9,10,11,0,12,14,15,1,2};
+                    this.Key(78);this.Key(75);this.Key(56);this.Configure(this.game.me.heroId,5,5);
+                    if(this.game.me.heroId!=14 || this.view.tempo!=1){throw new Exception("draft page");}
+                }
+                if(this.frames==73){
+                    this.StartOrResume();this.Key(80);
+                    if(!this.game.CanImprint(this.game.me)){throw new Exception("engraving");}
+                }
+                if(this.frames==75){
+                    this.Key(80);this.view.board=true;
+                }
+                if(this.frames==77){
+                    this.game=this.sampleMatch;this.Change(3);this.Key(82);
+                    if(this.state!=5){throw new Exception("review unavailable");}
+                    this.Key(39);this.Key(39);
+                    for(int i=0;i<190;i++){this.ReviewStep();}
+                    this.Key(32);this.ReviewStep();
+                    if(!this.view.frozen || this.game.tick!=760){throw new Exception("review speed");}
+                }
+                if(this.frames==78){this.Key(27);if(this.game!=this.sampleMatch || this.state!=3){throw new Exception("restore results");}}
+                return;
+            }
+            if(this.frames>=65 && this.frames%2==1){this.OrderCapture(this.frames);}
+            if(this.frames>=57 && this.frames<65 && this.frames%2==1){this.AimCapture((this.frames-57)/2);}
+            if(this.frames>=58 && this.frames<=64 && this.frames%2==0 && this.view.skill>=0){
+                int slot=this.view.skill;this.ConfirmSkill();
+                if(this.game.cd[slot]<=0 || this.view.skill>=0){throw new Exception("Confirm cast");}
+            }
+            if(this.frames==5 && this.state==0){
+                this.StartOrResume();
+            }
+            if(this.frames==8 && this.state==1){this.view.cam.Look(1172,606);}
+            if(this.frames==10 && this.state==1){this.view.cam.Look(1109,612);}
+            if(this.frames==12 && this.state==1){
+                this.view.cam.locked=true;
+                Fighter enemy=this.game.Hero(1,0);
+                this.game.Move(this.game.valley.X(0,8),this.game.valley.Y(0,8));
+                for(int j=0;j<1250 && this.game.me.Distance(enemy.x,enemy.y)>168;j++){this.Advance();}
+                this.game.Cast(3,enemy.x,enemy.y);this.game.Cast(0,enemy.x,enemy.y);
+                for(int j=0;j<13;j++){this.Advance();}
+                this.view.cam.Track(this.game.me,true);
+            }
+            if(this.frames==15 && this.state==1){this.view.board=true;}
+            if(this.frames==17 && this.state==1){this.Key(27);}
+            if(this.frames==20 && this.state==2){this.Key(27);this.game.Move(632,3990);while(this.game.result==0 && this.game.tick<26000){this.Advance();}}
+            if(this.frames==27){this.view.enemyPick=4;this.Configure(3,2,5);this.StartOrResume();this.Key(80);this.Key(55);this.Key(56);}
+            if(this.frames==29){this.Key(80);this.view.board=true;}
+            if(this.frames==31){this.view.enemyPick=-1;this.Configure(4,5,5);this.StartOrResume();this.game.Buy(1);for(int i=0;i<500;i++){this.Advance();}this.view.board=true;}
+            if(this.frames==33 || this.frames==35 || this.frames==37){
+                this.view.board=false;this.view.cam.locked=false;this.view.lineup=true;this.view.cam.zoom=1.51;this.view.cam.Center(2400,2250);this.game.pearl=850;
+                if(this.frames==33){this.game=new Battle(0,5,2,5,new int[]{0,0,0,0,0,0,7,0,0,0});this.game.pearl=850;}
+                for(int i=0;i<7;i++){
+                    Fighter model=i<5?this.game.Hero(0,i):this.game.Hero(1,i-5);model.x=2400+(i-3)*110;model.y=2272;
+                    model.heading=0.08*(3-i)+(this.frames-33)*0.785398;model.facing=this.frames==33?4:(this.frames==35?2:0);model.priorHeading=model.heading;model.SavePose();
+                }
+            }
+            if(this.frames==39){
+                this.view.lineup=false;this.view.practice=true;this.Change(0);this.Configure(2,5,5);this.StartOrResume();
+                this.game.Move(this.game.valley.X(2,8),this.game.valley.Y(2,8));
+                Fighter other=this.game.Hero(1,2);
+                for(int i=0;i<1100 && this.game.me.Distance(other.x,other.y)>215;i++){this.Advance();}
+                this.view.cam.Track(this.game.me,true);
+                this.game.MarkTarget(other.x,other.y,false);this.Key(88);this.Key(67);this.game.Activate(this.game.me,2,other.x,other.y);
+                for(int i=0;i<9;i++){this.Advance();}
+            }
+            if(this.frames==41){this.view.board=true;}
+            if(this.frames==43){this.Key(80);this.view.mx=588;this.view.my=489;}
+            if(this.frames==45){
+                this.view.practice=false;this.Change(0);this.Configure(0,3,3);this.StartOrResume();
+                this.Key(80);this.Key(49);
+                for(int j=0;j<3250;j++){this.Advance();}
+                this.view.mx=259;this.view.my=492;
+            }
+            if(this.frames==47){this.Key(88);}
+            if(this.frames==49){this.Change(0);this.view.enemyPick=6;this.picks=new int[]{0,2,7,1,5,0,6,3,4,2};this.Configure(5,5,5);}
+            if(this.frames==51){this.StartOrResume();this.view.board=true;}
+            if(this.frames==53){this.view.board=false;this.view.lineup=true;this.view.cam.locked=false;this.view.cam.zoom=2.5;this.view.cam.Center(2400,2196);this.game.pearl=850;
+                for(int i=0;i<2;i++){
+                    Fighter model=this.game.Hero(0,i*2);model.x=2310+i*180;model.y=2272;model.heading=i==0?0.71:-0.72;model.swing=8;model.SavePose();
+                }
+            }
+        } else {
+            bool now=h.WindowActive();if(this.active && !now){
+                this.held=new bool[256];this.view.gallery.dragging=false;if(this.state==1){this.Change(2);}
+                if(this.state==5){this.view.frozen=true;this.view.board=false;}
+            }this.active=now;
+            bool watching=this.state==1 && this.view.scene.gpu && this.view.fullLight && !this.view.simpleShadows;
+            if(this.shadows.Reduce(watching,this.game.tick,dt)){
+                this.view.simpleShadows=true;
+                this.game.Say("已简化投影  ·  F8 恢复完整光影");
+                if(this.trace){Console.WriteLine("simplified "+Convert.ToString(this.game.tick));}
+            }
+            this.Pointer(h);
+            this.CombatAudio();
+        }
+    }
+    public void Render(GuiHost h,Canvas c,double alpha){
+        this.view.blend=this.capture=="" && (this.state==1 || this.state==4 || (this.state==5 && !this.view.frozen && this.view.playSpeed==1))?alpha:1.0;
+        this.view.groundOnly=this.steering || this.dragging || (!this.view.range && (this.held[17] || this.held[162] || this.held[163]));
+        this.view.cam.Sample(this.view.blend);
+        long start=this.trace?Stopwatch.GetMilliseconds():0;
+        if(this.state==0 && this.capture=="" && this.frames>0){this.view.Warm(c,this.game);}
+        this.view.Paint(c,this.game,this.state);
+        if(this.trace){
+            this.TraceSlow("paint",start);
+        }
+        long submit=this.trace?Stopwatch.GetMilliseconds():0;
+        this.pacing.Submit(this.capture=="" && this.view.sunlit);
+        if(this.trace){
+            this.TraceSlow("pacing",submit);
+            if(this.state==1 && this.lastPaint>0){
+                if(this.dragging){
+                    Camera cam=this.view.cam;
+                    if(this.game.tick>=this.nextCameraLog){
+                        Console.WriteLine("camera "+Convert.ToString(this.game.tick)+" "+Convert.ToString((int)cam.x)+" "+Convert.ToString((int)cam.y));
+                        this.nextCameraLog=this.game.tick+25;
+                    }
+                    if(cam.x<1200 && cam.y<1200){this.cameraCorners|=1;}
+                    if(cam.x>3600 && cam.y<1200){this.cameraCorners|=2;}
+                    if(cam.x<1200 && cam.y>3600){this.cameraCorners|=4;}
+                    if(cam.x>3600 && cam.y>3600){this.cameraCorners|=8;}
+                }
+                if(this.view.sunlit && this.game.tick>=100 && this.game.tick<1100){this.shadowFrames++;}
+                Console.WriteLine("frame "+Convert.ToString(this.game.tick)+" "+Convert.ToString(start-this.lastPaint));
+            }
+            this.lastPaint=this.state==1?start:0;
+        }
+        if(this.state!=1 && this.state!=4 && this.state!=5){
+            int size=CDraw.MapW(20);
+            if(size!=this.buttonFont){this.buttonFont=size;this.primary.SetProp("style","font-size:"+Convert.ToString(size)+"dpx");}
+            this.menu.SetBounds(CDraw.MapX(this.view.ox+492),CDraw.MapY(this.view.oy+(this.state==0?555:520)),CDraw.MapW(296),CDraw.MapW(54));
+            this.menu.Paint(h.App());
+        }
+        if(this.reel || this.exhibit || this.impacts){
+            if(this.headStudy || this.eyeStudy){
+                if(this.frames<(this.eyeStudy?270:60)){c.DumpRaw(this.capture+Convert.ToString(this.frames)+".bmp",0,0,c.Width(),c.Height());}
+                this.frames++;return;
+            }
+            if(this.frames<(this.impacts?600:(this.exhibit?1125:900))){c.DumpRaw(this.capture+Convert.ToString(this.frames)+".bmp",0,c.Height()-720,1280,720);}
+            this.frames++;return;
+        }
+        this.frames++;
+        if(this.verifyReview && this.frames>=72 && this.frames<=216 && this.frames%2==0){c.DumpRaw(this.capture+Convert.ToString(29+(this.frames-72)/2)+".bmp",0,0,c.Width(),c.Height());}
+        if(this.capture!="" && this.frames>=29 && this.frames<=55 && this.frames%2==1){c.DumpRaw(this.capture+Convert.ToString(8+(this.frames-29)/2)+".bmp",0,0,c.Width(),c.Height());}
+        if(this.capture!="" && this.frames>=58 && this.frames<=70 && this.frames%2==0){c.DumpRaw(this.capture+Convert.ToString(22+(this.frames-58)/2)+".bmp",0,0,c.Width(),c.Height());}
+        if(this.capture!="" && this.frames==16){c.DumpRaw(this.capture+"7.bmp",0,0,c.Width(),c.Height());}
+        if(this.capture!="" && (this.frames==4 || this.frames==7 || this.frames==9 || this.frames==11 || this.frames==14 || this.frames==19 || this.frames==26)){
+            string name=this.capture+Convert.ToString(this.frames==7?4:(this.frames==9?5:(this.frames==11?6:this.state)))+".bmp";
+            int code=c.DumpRaw(name,0,0,c.Width(),c.Height());Console.WriteLine(name+" dump="+Convert.ToString(code));
+        }
+    }
+    public void Stop(GuiHost h){
+        if(this.trace){Console.WriteLine("cameraCorners "+Convert.ToString(this.cameraCorners));}
+        if(this.trace){Console.WriteLine("shadowFrames "+Convert.ToString(this.shadowFrames));}
+        this.pacing.Submit(false);
+        this.view.sprites.Close();
+        this.menu.SetVisible(false);this.menu.Clear();this.primary=null;this.profile.Save();if(this.foley!=null){this.foley.Close();}this.sounds.Dispose();
+        if(this.capture!=""){Console.WriteLine("frames="+Convert.ToString(this.frames));}
+    }
+}
+
+// Opt-in window diagnostics. The host invokes stage 27 around PresentSurface.
+public class PresentProbe : AppAutomationSession {
+    long start;
+    long stop;
+    public void Shown(App app){}
+    public void Stopped(App app){}
+    public void Presented(App app){this.stop=Stopwatch.GetMilliseconds();}
+    public void Tick(App app){
+        if(this.stop==0){return;}
+        long d=Stopwatch.GetMilliseconds()-this.stop;this.stop=0;
+        if(d>48){Console.WriteLine("wait "+Convert.ToString(d));}
+    }
+    public void TracePresent(App app,int stage,bool enter){
+        if(stage!=27){return;}
+        if(enter){this.start=Stopwatch.GetMilliseconds();return;}
+        long dt=Stopwatch.GetMilliseconds()-this.start;
+        if(dt>40){Console.WriteLine("present "+Convert.ToString(dt));}
+    }
+    public bool PreparationReasonPending(App app){return false;}
+    public void TracePreparationReason(App app,string reason){}
+}

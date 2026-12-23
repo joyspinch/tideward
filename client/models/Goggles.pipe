@@ -1,0 +1,6 @@
+# Brass and blue glass mounted on leather band
+rim(14.6,14.6,2,24,0.77,5,0.6) | move(0,7,0) | rgb(83,37,25)
+cylinder(6.8,5,18) | pitch(90) | move(6.8,10,12) | mirror(0) | rgb(214,129,48)
+cylinder(5.5,2,18) | pitch(90) | move(6.8,10,14.5) | mirror(0) | rgb(27,135,172)
+rim(6.7,6.7,2,20,0.82,2,0.4) | pitch(90) | move(6.8,10,15) | mirror(0) | rgb(255,217,113)
+sweep(6,6,0.5,4,11,15.6,0.4,6,14,15.8,1,9,13,15.8,0.35) | mirror(0) | rgb(217,250,255)

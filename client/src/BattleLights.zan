@@ -1,0 +1,65 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Graphics;
+
+// Short lived lights only affect world-space models, never targeting marks.
+// Keep the strongest four visible events, and reuse the uniform buffers.
+public class BattleLights {
+    float[] positions=new float[16];
+    float[] colors=new float[12];
+    double[] weights=new double[4];
+    float[] empty=new float[0];
+    bool active;
+    void Add(double x,double h,double z,double radius,int tint,double energy,double proximity){
+        int index=0;
+        for(int i=1;i<4;i++){if(this.weights[i]<this.weights[index]){index=i;}}
+        double score=energy*proximity;
+        if(score<=this.weights[index]){return;}
+        this.weights[index]=score;
+        int slot=index*4;
+        this.positions[slot]=(float)x;this.positions[slot+1]=(float)h;
+        this.positions[slot+2]=(float)z;this.positions[slot+3]=(float)radius;
+        this.colors[index*3]=(float)(((tint>>16)&255)*energy/255);
+        this.colors[index*3+1]=(float)(((tint>>8)&255)*energy/255);
+        this.colors[index*3+2]=(float)((tint&255)*energy/255);
+    }
+    public void Apply(Canvas c,Battle g,Camera cam,double blend){
+        for(int i=0;i<4;i++){this.weights[i]=0;this.positions[i*4+3]=0;}
+        for(int j=0;j<g.fx.Count;j++){
+            Ripple e=g.fx[j];
+            bool tower=e.tag==0 && e.windup==0 && e.source.role==1;
+            bool shell=e.tag==4 && e.element==1 && e.time<=12 && e.time<=e.warningSpan;
+            if(!tower && !shell && (e.tag!=5 || e.element==4)){continue;}
+            if(e.side!=0 && !g.Sees(0,e.x,e.y)){continue;}
+            double age=Math.Max(0.0,e.span-e.time-1+blend);
+            double x=e.x;double z=e.y;double h=0;double radius=0;double energy=0;
+            int tint=e.side==0?0x43DFFF:0xFF5532;
+            if(tower){
+                double f=age/Math.Max(1.0,e.span-1.0);
+                x+=(e.tx-x)*f;z+=(e.ty-z)*f;
+                double start=e.source.CrystalHeight(e.source.firedAt);
+                h=start+(e.target.ContactHeight()-start)*f;
+                radius=141;energy=0.82;
+            }else if(shell){
+                h=(e.time-blend)*7;x+=h*0.18;radius=158;tint=0xFF7628;
+                energy=0.58*(1-h/84);
+            }else{
+                double t=age/e.span;double fade=1-t;
+                h=24+64*Math.Sin(t*3.14159265);radius=e.power*1.25+60;
+                if(e.element==1){tint=0xFF8126;}
+                if(e.element==2){tint=0xBBFF57;}
+                if(e.element==3){tint=0x5BFFB3;}
+                if(e.vortex || e.signature==4){tint=0xBC5EFF;}
+                energy=fade*fade*(e.element==1?1.89:1.16);
+            }
+            double dx=(x-cam.x)*cam.zoom;double dz=(z-cam.y)*cam.zoom;
+            if(Math.Abs(dx)>990+radius*cam.zoom || Math.Abs(dz)>670+radius*cam.zoom){continue;}
+            this.Add(x,h,z,radius,tint,energy,1.0/(1+(dx*dx+dz*dz)/300000));
+        }
+        this.active=this.weights[0]>0;
+        if(this.active){c.SetPointLights3D(this.positions,this.colors);}
+    }
+    public void Clear(Canvas c){
+        if(this.active){c.SetPointLights3D(this.empty,this.empty);this.active=false;}
+    }
+}

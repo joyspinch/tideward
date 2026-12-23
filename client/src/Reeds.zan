@@ -1,0 +1,97 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Render3D;
+
+// Two concentric rows surround the central sheaf. Bend only the upper leaves.
+public class Reeds {
+    int[] ids=new int[6];
+    int seed=131;
+    double Noise(){this.seed=(this.seed*25173+13849)%65536;return this.seed/65536.0;}
+    int Point(Mesh3D mesh,double x,double h,double z,double r,double g,double b){
+        return mesh.VertexC((float)x,(float)h,(float)z,0,1,0,0,0,(float)r,(float)g,(float)b,1);
+    }
+    Mesh3D Build(int row){
+        Mesh3D m=new Mesh3D();
+        for(int j=0;j<12;j++){
+            double angle=this.Noise()*6.283185;double radius=Math.Sqrt(this.Noise());
+            double edge=18+3*Math.Sin(angle*3);
+            double x=Math.Cos(angle)*radius*edge;double z=Math.Sin(angle)*radius*edge;
+            double tint=0.52+this.Noise()*0.40;
+            for(int i=0;i<6;i++){
+                double a=i*1.0472+angle;double dx=Math.Cos(a);double dz=Math.Sin(a);
+                double h=(34+this.Noise()*33)*(1.34-row*row*0.16-radius*radius*0.21);double w=3+this.Noise()*2;
+                double lean=9+this.Noise()*13;
+                int n=this.Point(m,x-w*dz,0,z+w*dx,0.035,0.15,0.14);
+                this.Point(m,x+w*dz,0,z-w*dx,0.05,0.24,0.21);
+                this.Point(m,x+dx*lean*0.33+w*dz*0.7,h*0.67,z+dz*lean*0.33-w*dx*0.7,0.16*tint,0.52*tint,0.27*tint);
+                this.Point(m,x+dx*lean*0.33-w*dz*0.7,h*0.67,z+dz*lean*0.33+w*dx*0.7,0.27*tint,0.60*tint,0.31*tint);
+                this.Point(m,x+dx*lean,h,z+dz*lean,0.61*tint,0.79*tint,0.37*tint);
+                m.Quad(n,n+1,n+2,n+3);m.Triangle(n+3,n+2,n+4);
+                if(i==0 && j==0){
+                    double px=x+dx*lean;double pz=z+dz*lean;
+                    this.Point(m,px-3,h+6,pz,0.93,0.62,0.27);this.Point(m,px+3,h+6,pz,1,0.85,0.42);
+                    this.Point(m,px+dx*3,h+15,pz,1,0.99,0.82);
+                    m.Triangle(n+4,n+5,n+6);m.Triangle(n+6,n+5,n+7);
+                }
+            }
+        }
+        return m;
+    }
+    double[] bendX=new double[19];
+    double[] bendZ=new double[19];
+    double[] press=new double[19];
+    double[] rootX=new double[19];
+    double[] rootZ=new double[19];
+    void Part(double x,double z,double radius,double force){
+        for(int k=0;k<19;k++){
+            double dx=this.rootX[k]-x;double dz=this.rootZ[k]-z;
+            double dist=dx*dx+dz*dz;
+            if(dist>=radius*radius){continue;}
+            double f=force*FallPose.Ease(1-dist/(radius*radius));
+            if(f<=this.press[k]){continue;}
+            this.press[k]=f;
+            double gain=0.53*f/Math.Sqrt(64+dist);
+            this.bendX[k]=dx*gain;this.bendZ[k]=dz*gain;
+        }
+    }
+    public void Draw(Canvas c,Mat4 vp,Camera cam,Battle g,int[] order,int count,double blend){
+        if(this.ids[0]==0){for(int k=0;k<6;k++){this.ids[k]=c.MeshUpload(this.Build(k/2));}}
+        c.BeginFrame3D();c.SetCull3D(0);
+        double now=g.tick-1+blend;
+        for(int i=0;i<8;i++){
+            double x=g.valley.reedsX[i];double z=g.valley.reedsY[i];
+            int px=cam.XZ(x,z);int py=cam.Y(z);if(px< -265 || px>1545 || py< -230 || py>1030){continue;}
+            for(int k=0;k<19;k++){
+                double a=i*1.83+(k<7?k*1.0472:k*0.5236+0.22);
+                double d=k==0?0.0:(k<7?26.0:52+3*Math.Sin(a*3));
+                this.rootX[k]=x+d*Math.Cos(a);this.rootZ[k]=z+d*Math.Sin(a);
+                this.press[k]=0;this.bendX[k]=0;this.bendZ[k]=0;
+            }
+            // The same visibility-filtered draw list as actors and shadows.
+            // Older positions ease the broken trail back up after a dash.
+            for(int j=0;j<count;j++){
+                Fighter u=g.units[order[j]];
+                if(u.role<2 || u.life<=0 || Math.Abs(u.x-x)>470 || Math.Abs(u.y-z)>470){continue;}
+                double t=u.Blend(blend);double actorX=u.DrawX(t);double actorZ=u.DrawY(t);
+                this.Part(actorX,actorZ,u.BodyRadius()+29,u.role==2?1.0:0.67);
+                if(u.role!=2){continue;}
+                for(int h=1;h<u.motion.count;h++){
+                    EchoPose p=u.motion.Back(h);double f=1-FallPose.Ease((now-p.tick)/14);
+                    this.Part(p.x,p.y,55,f*0.87);
+                }
+            }
+            for(int k=0;k<19;k++){
+                double bx=this.rootX[k];double bz=this.rootZ[k];
+                double wave=now*0.078+bx*0.035+bz*0.021;
+                Mat4 model=Mat4.Translate((float)bx,0,(float)bz).Mul(Mat4.RotateAxis(0,1,0,(float)(i*1.83+k*2.4)));
+                model.M1=(float)(0.089*Math.Sin(wave)+0.039*Math.Sin(now*0.14+k*3)+this.bendX[k]);
+                model.M9=(float)(0.06*Math.Cos(wave*0.62)+this.bendZ[k]);
+                model.M5=(float)(1-this.press[k]*0.67);
+                int row=k==0?0:(k<7?1:2);
+                c.DrawMesh3DEx(this.ids[row*2+k%2],Mat4.Mul(vp,model),model,-1,"");
+            }
+        }
+        c.EndFrame3D();
+    }
+}

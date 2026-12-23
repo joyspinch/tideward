@@ -1,0 +1,32 @@
+using System;
+using Zan.Game.Render3D;
+
+public class Footing {
+    // Centre of the outsole is (0,-6,4) in Forge.Boot. Project its long
+    // axis onto the ground and soften the penumbra as the ankle lifts.
+    public Mat4 Floor(Mat4 boot){
+        float spread=1f+(float)Math.Max(0.0,boot.M7-boot.M5*6+boot.M6*4)*0.039f;
+        Mat4 m=Mat4.Identity();
+        m.M3=boot.M3-boot.M1*6+boot.M2*4;m.M11=boot.M11-boot.M9*6+boot.M10*4;
+        m.M0=boot.M0*spread;m.M8=boot.M8*spread;
+        m.M2=boot.M2*spread;m.M10=boot.M10*spread;
+        return m;
+    }
+    public int Ink(Mat4 boot){
+        double lift=Math.Max(0.0,boot.M7-boot.M5*6+boot.M6*4);
+        return (int)(195.0/(1+lift*0.24+lift*lift*0.015));
+    }
+    public Mesh3D Sole(){
+        Mesh3D m=new Mesh3D();
+        int center=m.VertexC(0,0,0,0,1,0,0,0,1,1,1,1);
+        for(int i=0;i<=20;i++){
+            double a=i*0.314159265;
+            for(int k=0;k<3;k++){
+                double w=k==0?0.49:(k==1?0.83:1.0);
+                int n=m.VertexC((float)(12*w*Math.Sin(a)),0,(float)(18*w*Math.Cos(a)),0,1,0,0,0,1,1,1,k==0?0.87f:(k==1?0.19f:0f));
+                if(i>0){if(k==0){m.Triangle(center,n-3,n);}else{m.Quad(n-4,n-3,n,n-1);}}
+            }
+        }
+        return m;
+    }
+}

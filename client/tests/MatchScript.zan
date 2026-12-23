@@ -1,0 +1,63 @@
+// Repeatable player orders shared by whole-match checks and tower sampling.
+public class MatchScript {
+    public static Battle Lineup(bool expert,bool extra,int size,int script,int tempo){
+        Battle g=extra?new Battle(4+script,size,size,9+script):
+            (expert?new Battle(6+script,size,size,14-script):new Battle(script%2,size,size));
+        g.difficulty=expert?2:1;g.SetTempo(tempo);return g;
+    }
+    // Test the same lane orders with a player reacting to visible tower locks.
+    // Keep Play unchanged for the historical defense and pacing surveys.
+    public static void Siege(Battle g,int mode){
+        Fighter p=g.me;
+        if(p.life<=0){return;}
+        MatchScript.Play(g,mode);
+        if(g.tick%10!=0){return;}
+        if(p.itemCount==6 && p.life<=p.cap-145 && p.potionCD==0){
+            if(p.potions[0]==0 && g.gold>=g.ItemCost(7)){g.Buy(7);}
+            if(p.potions[0]>0){g.Drink(0);}
+        }
+        for(int i=5;i<=7;i++){
+            Fighter tower=g.units[i];
+            if(g.SeenLock(tower)!=p){continue;}
+            if(p.forged[1] && p.relicCD[1]==0){g.Activate(p,1,0,0);}
+            if(p.ward>0 || p.barrier>0 || tower.life<=2*p.damage){return;}
+            if(tower.heat>=2 || p.life<=tower.TowerPower(p)*2){
+                double radius=265/Math.Max(1.0,p.Distance(tower.x,tower.y));
+                double x=tower.x+(p.x-tower.x)*radius;double y=tower.y+(p.y-tower.y)*radius;
+                g.Move(x,y);
+                if(p.Knows(2) && g.cd[2]==0){g.Cast(2,x,y);}
+            }
+            return;
+        }
+    }
+    public static void Play(Battle g,int mode){
+        Fighter p=g.me;
+        if(p.life<=0){return;}
+        if(p.itemCount<6 && g.gold>=g.ItemCost(p.itemCount+1)){g.Buy(p.itemCount+1);}
+        if(p.itemCount==6 && g.tick%10==0){
+            for(int i=0;i<3;i++){
+                if(!p.forged[i] && g.gold>=g.ForgeCost(p,i)){g.Craft(i);}
+            }
+        }
+        Fighter t=g.units[5]; if(t.life==0){t=g.units[7];} if(t.life==0){t=g.units[6];} if(t.life==0){t=g.units[4];}
+        if(g.tick%10==0){
+            if(p.life<115){g.Move(g.units[0].x,g.units[0].y);}
+            // Push through the wave, then focus the structure from attack range.
+            else {g.Order(t.x,t.y,t,p.Distance(t.x,t.y)>p.reach);}
+            Fighter v=t; double best=265;
+            for(int j=0;j<g.units.Count;j++){
+                Fighter u=g.units[j];double d=u.Distance(p.x,p.y);
+                if(u.side!=1 || d>=265 || !g.Selectable(u) || g.Locked(u)){continue;}
+                if((u.role==2 && v.role!=2) || (d<best && (v.role!=2 || u.role==2))){v=u;best=d;}
+            }
+            if(best<265){g.Cast(0,v.x,v.y);if(mode>1 || v.role==2){g.Cast(3,v.x,v.y);}}
+            if(best<240 && v.role==2){
+                if(p.forged[0] && best<p.reach && p.relicCD[0]==0){g.Activate(p,0,0,0);}
+                if(p.forged[1] && p.life*3<p.cap*2 && p.relicCD[1]==0){g.Activate(p,1,0,0);}
+                if(p.forged[2] && p.relicCD[2]==0){g.Activate(p,2,v.x,v.y);}
+            }
+            if(p.life<p.cap-80){g.Cast(1,p.x,p.y);}
+        }
+    }
+}
+

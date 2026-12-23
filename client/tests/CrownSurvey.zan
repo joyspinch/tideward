@@ -1,0 +1,83 @@
+using System;
+
+// Match the pace survey up to the public spawn. Switch the player to one
+// rally and direct attacks, then resume the original lane orders.
+public class CrownSurvey {
+    static void Orders(Battle g,bool expert,int script){
+        if(g.crownSpawn==0 || g.crownSide>=0){
+            if(expert){MatchScript.Siege(g,script);}else{MatchScript.Play(g,script);}
+            return;
+        }
+        Fighter crab=g.CampUnit(0);Fighter p=g.me;
+        if(g.tick==g.crownSpawn){g.Rally(crab.x,crab.y);}
+        if(p.life<=0 || g.tick%10!=0){return;}
+        if(p.life<115){g.Move(g.units[0].x,g.units[0].y);return;}
+        if(!g.Selectable(crab)){g.Move(crab.x,crab.y);return;}
+        if(g.focus!=crab){g.Order(crab.x,crab.y,crab,false);}
+        double gap=p.Distance(crab.x,crab.y);
+        if(gap<=g.rules.Range(p.style,0)){g.Cast(0,crab.x,crab.y);}
+        if(gap<=g.rules.Range(p.style,3)){g.Cast(3,crab.x,crab.y);}
+        if(p.life<p.cap-80){g.Cast(1,p.x,p.y);}
+    }
+    // Each shard repeats the regular lineup and a different 4v4 or 5v5.
+    static void Breach(int shard){
+        int group=shard%4;bool expert=group%2==1;bool extra=group>=2;
+        for(int alt=0;alt<2;alt++){
+            for(int tempo=1;tempo<=2;tempo++){
+                for(int size=extra?5:(alt==1?4:3);size<=5;size+=2){
+                    for(int script=1;script<=3;script++){
+                        Battle g=alt==0?MatchScript.Lineup(expert,extra,size,script,tempo):
+                            new Battle((script*4+group)%15,size,size,(script+group*3+1)%15);
+                        if(alt==1){g.difficulty=expert?2:1;g.SetTempo(tempo);}
+                        while(g.result==0 && g.tick<g.TowerTime()+8000){
+                            if(shard>=4){CrownSurvey.Orders(g,expert,script);}
+                            else if(expert){MatchScript.Siege(g,script);}
+                            else{MatchScript.Play(g,script);}
+                            g.Step();
+                        }
+                        if(g.finisher==null){return;}
+                        int side=2-g.result;int exposed=0;
+                        for(int j=1;j<=3;j++){exposed=Math.Max(exposed,g.units[side*4+j].brokenAt);}
+                        int hp=g.units[side*4].cap;
+                        string key=Convert.ToString(alt)+","+Convert.ToString(shard/4)+","+Convert.ToString(group)+","+Convert.ToString(tempo)+","+Convert.ToString(size)+","+Convert.ToString(script);
+                        string timing=","+Convert.ToString(g.tick)+","+Convert.ToString(g.result)+","+Convert.ToString(exposed);
+                        string loss=","+Convert.ToString(hp)+","+Convert.ToString(g.tideLoss[side])+","+(g.finisher.role==0?"1":"0");
+                        Console.WriteLine(key+timing+loss+","+Convert.ToString(g.heroLoss[side])+","+Convert.ToString(g.finisher.role));
+                    }
+                }
+            }
+        }
+    }
+    public static void Main(){
+        string subset=Environment.GetEnvironmentVariable("TIDE_BREACH");
+        for(int i=0;i<8;i++){
+            if(subset==Convert.ToString(i)){CrownSurvey.Breach(i);return;}
+        }
+        Console.WriteLine("group,tempo,size,script,crownSpawn,crownKill,crownTeam,blueHits,redHits,crownStrikes,endTick,winner,botStrikes,tideKill");
+        for(int group=0;group<4;group++){
+            bool expert=group%2==1;bool extra=group>=2;
+            for(int tempo=1;tempo<=2;tempo++){
+                for(int size=extra?5:3;size<=5;size+=2){
+                    for(int script=1;script<=3;script++){
+                        Battle g=MatchScript.Lineup(expert,extra,size,script,tempo);
+                        bool tideKill=false;
+                        while(g.result==0 && g.tick<g.TowerTime()+8000){
+                            CrownSurvey.Orders(g,expert,script);
+                            // Erosion resolves first, before projectiles or tower losses.
+                            if(g.tick+1>=g.TideTime() && (g.tick+1)%50==0){
+                                for(int side=0;side<2;side++){
+                                    if(g.Towers(side)==0 && g.units[side*4].life<=g.CoreErosion()){tideKill=true;}
+                                }
+                            }
+                            g.Step();
+                        }
+                        if(g.result==0){return;}
+                        string key=Convert.ToString(group)+","+Convert.ToString(tempo)+","+Convert.ToString(size)+","+Convert.ToString(script);
+                        string crown=","+Convert.ToString(g.crownSpawn)+","+Convert.ToString(g.crownKill)+","+Convert.ToString(g.crownSide+1)+","+Convert.ToString(g.crownHits[0])+","+Convert.ToString(g.crownHits[1])+","+Convert.ToString(g.crownStrikes);
+                        Console.WriteLine(key+crown+","+Convert.ToString(g.tick)+","+Convert.ToString(g.result)+","+Convert.ToString(g.crownBotStrikes)+","+(tideKill?"1":"0"));
+                    }
+                }
+            }
+        }
+    }
+}

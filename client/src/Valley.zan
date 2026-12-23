@@ -1,0 +1,164 @@
+// Grid in ground coordinates. The control points use the 1200 x 900 art reference.
+public class Valley {
+    int[] mid=new int[]{158,748, 207,704, 251,654, 300,611, 353,574, 411,540, 473,505, 536,467, 600,426, 647,376, 693,324, 741,283, 793,245, 846,211, 906,175, 970,142, 1034,106};
+    int[] west=new int[]{158,748, 166,650, 180,578, 199,506, 224,450, 251,376, 285,326, 340,267, 400,220, 474,190, 557,163, 642,147, 732,134, 817,126, 893,117, 969,110, 1034,106};
+    int[] east=new int[]{158,748, 234,743, 311,737, 391,732, 469,726, 559,707, 649,688, 734,665, 803,632, 860,582, 910,529, 947,465, 974,400, 1000,324, 1022,250, 1030,179, 1034,106};
+    bool[] ground=new bool[25600];
+    int[] prev=new int[25600];
+    int[] seen=new int[25600];
+    int[] queue=new int[25600];
+    public int round;
+    public int fails;
+    public double[] reedsX=new double[8];
+    public double[] reedsY=new double[8];
+    public double CampX(int k){return k==0?1920:2840;}
+    public double CampY(int k){return k==0?1813:2784;}
+    public int Brush(double x,double y){
+        for(int i=0;i<8;i++){
+            double dx=x-this.reedsX[i];double dy=y-this.reedsY[i];
+            if(dx*dx+dy*dy<4900){return i;}
+        }
+        return -1;
+    }
+    int[] delta=new int[]{1,-1,160,-160};
+    public double X(int lane,int n){return (lane==0?this.west[n*2]:(lane==1?this.east[n*2]:this.mid[n*2]))*4.0;}
+    public double Y(int lane,int n){return (lane==0?this.west[n*2+1]:(lane==1?this.east[n*2+1]:this.mid[n*2+1]))*16.0/3.0;}
+    public Valley(){
+        this.Mark(this.west,137);this.Mark(this.east,137);
+        this.Mark(this.mid,137);
+        this.Mark(new int[]{158,748,158,748, -1,-1,1034,106,1034,106},312);
+        this.Mark(new int[]{600,426,600,426},183);
+        // Ford entrances join both banks and the two shallow tidal pools.
+        this.Mark(new int[]{480,340,480,340,-1,-1,710,522,710,522},201);
+        this.Mark(new int[]{389,408,480,340,524,288,-1,-1,676,551,710,522,801,437},84);
+        this.Mark(new int[]{180,600,351,574,485,494,600,426,688,333,791,248,887,117,-1,-1,
+            224,450,385,407,600,426,811,438,974,400,-1,-1,268,335,366,415,482,489,557,592,560,707,-1,-1,
+            351,574,522,715,-1,-1,400,220,524,288,600,426,676,551,803,632,-1,-1,
+            622,152,624,256,688,333,811,438,910,529,-1,-1,637,144,791,248,996,302},66);
+        for(int i=0;i<8;i++){
+            int lane=i<6?i/2:2;int mark=i%2==0?7:9;
+            double dx=this.X(lane,mark+1)-this.X(lane,mark-1);
+            double dy=this.Y(lane,mark+1)-this.Y(lane,mark-1);
+            double offset=(i<6?1.0:-1.0)*(lane==1?-1:1)*(lane==2?168:184)/Math.Sqrt(dx*dx+dy*dy);
+            double x=this.X(lane,mark)-dy*offset;double y=this.Y(lane,mark)+dx*offset;
+            this.reedsX[i]=x;this.reedsY[i]=y;
+            this.Mark(new int[]{(int)(x/4),(int)(y*3/16),(int)(x/4),(int)(y*3/16)},91);
+        }
+    }
+    void Mark(int[] path,int r){
+        for(int j=2;j<path.Length;j+=2){
+            if(path[j]<0 || path[j-2]<0){continue;}
+            double x=path[j-2]*4.0;double y=path[j-1]*16.0/3.0;
+            double dx=path[j]*4.0-x;double dy=path[j+1]*16.0/3.0-y;
+            int count=(int)(Math.Sqrt(dx*dx+dy*dy)/14)+1;
+            for(int k=0;k<=count;k++){
+                double cx=x+dx*k/count;double cy=y+dy*k/count;
+                for(int a=(int)(cx-r)/30;a<=(int)(cx+r)/30;a++){
+                    for(int b=(int)(cy-r)/30;b<=(int)(cy+r)/30;b++){
+                        double w=a*30+15-cx;double h=b*30+15-cy;
+                        if(w*w+h*h<=r*r){this.ground[a+b*160]=true;}
+                    }
+                }
+            }
+        }
+    }
+    int Index(double x,double y){return (int)(x/30)+(int)(y/30)*160;}
+    public bool Open(double x,double y){return x>0 && y>0 && x<4800 && y<4800 && this.ground[this.Index(x,y)];}
+    public double CenterX(int i){return i%160*30+15;}
+    public double CenterY(int i){return i/160*30+15;}
+    public int Snap(double x,double y){
+        if(this.Open(x,y)){return this.Index(x,y);}
+        double best=100000000.0;int id=0;
+        for(int i=0;i<25600;i++){
+            if(!this.ground[i]){continue;}
+            double dx=this.CenterX(i)-x;double dy=this.CenterY(i)-y;
+            double d=dx*dx+dy*dy;if(d<best){best=d;id=i;}
+        }
+        return id;
+    }
+    public bool Clear(double x,double y,double tx,double ty){
+        double dx=tx-x;double dy=ty-y;int count=(int)(Math.Sqrt(dx*dx+dy*dy)/5.0)+1;
+        for(int i=1;i<count;i++){double a=x+dx*i/count;double b=y+dy*i/count;if(!this.Open(a+3,b+3) || !this.Open(a-3,b-3) || !this.Open(a+3,b-3) || !this.Open(a-3,b+3)){return false;}}
+        return true;
+    }
+    // Build a reverse breadcrumb list and skip visible intermediate cells at each bend.
+    void Plan(Fighter u,int goal){
+        u.goal=goal;u.left=0;u.repath=0;
+        int start=this.Index(u.x,u.y);this.round++;
+        this.queue[0]=start;this.seen[start]=this.round;
+        int tail=1;
+        for(int head=0;head<tail;head++){
+            int cell=this.queue[head];if(cell==goal){break;}
+            for(int j=0;j<4;j++){
+                int v=cell+this.delta[j];
+                if(!this.ground[v] || this.seen[v]==this.round){continue;}
+                this.seen[v]=this.round;this.prev[v]=cell;this.queue[tail]=v;tail++;
+            }
+        }
+        if(this.seen[goal]!=this.round){return;}
+        int n=goal;
+        while(n!=start && u.left<512){u.path[u.left]=n;u.left++;n=this.prev[n];}
+    }
+    public void Travel(Fighter u,double x,double y,double pace){
+        this.LaneTravel(u,x,y,pace,null);
+    }
+    // Steer the next step around a planted ally without changing the path
+    // goal. In a moving formation no neighbour should induce a detour.
+    double Bypass(Battle g,Fighter u,double x,double y){
+        double len=u.Distance(x,y);if(len<12){return 0;}
+        double dx=(x-u.x)/len;double dy=(y-u.y)/len;
+        double nearest=Math.Min(92.0,len+5);double bend=0;
+        for(int i=g.heroStart;i<g.units.Count;i++){
+            Fighter v=g.units[i];
+            if(v==u || v.side!=u.side || v.life<=0 || v.role==5 || v.walk>0 || v.dash>0){continue;}
+            double a=v.x-u.x;double b=v.y-u.y;
+            if(a*a+b*b>11025){continue;}
+            double ahead=a*dx+b*dy;
+            double gap=u.BodyRadius()+v.BodyRadius()+3;
+            if(ahead<=0 || ahead>=nearest || ahead>gap+35){continue;}
+            double across=b*dx-a*dy;
+            if(Math.Abs(across)>=gap){continue;}
+            double side=across<0?1.0:-1.0;
+            if(Math.Abs(across)<1){side=(u.style==1?1.0:-1.0)*(1-2*u.side);}
+            double turn=Math.Min(2.4,(gap-Math.Abs(across)+3)/Math.Max(9.0,ahead-gap*0.68));
+            // Probe the shoulder of the detour and switch sides at a bank.
+            double px=u.x+dx*12;double py=u.y+dy*12;
+            if(!this.Open(px-dy*side*22,py+dx*side*22)){
+                if(Math.Abs(across)>gap*0.35 || !this.Open(px+dy*side*22,py-dx*side*22)){continue;}
+                side=-side;
+            }
+            nearest=ahead;bend=side*turn;
+        }
+        return bend;
+    }
+    public void LaneTravel(Fighter u,double x,double y,double pace,Battle g){
+        int goal=this.Snap(x,y);
+        if(!this.Open(x,y)){x=this.CenterX(goal);y=this.CenterY(goal);}
+        if(u.goal!=goal){
+            if(this.Clear(u.x,u.y,x,y)){u.left=0;u.goal=goal;}
+            else {this.Plan(u,goal);}
+        }
+        if(u.left>0){
+            int n=u.path[u.left-1];
+            if(u.Distance(this.CenterX(n),this.CenterY(n))<pace+1 || u.repath<=0){
+                u.repath=18;
+                if(u.Distance(this.CenterX(n),this.CenterY(n))<pace+1){u.left--;}
+                while(u.left>1){int m=u.path[u.left-2];if(!this.Clear(u.x,u.y,this.CenterX(m),this.CenterY(m))){break;}u.left--;}
+            }
+            if(u.left>0){n=u.path[u.left-1];x=this.CenterX(n);y=this.CenterY(n);}
+            u.repath--;
+        }
+        double ox=u.x;double oy=u.y;
+        if(g!=null && u.role>=3){
+            double turn=this.Bypass(g,u,x,y);
+            double tx=x-(y-oy)*turn;double ty=y+(x-ox)*turn;
+            if(turn!=0 && this.Open(ox+(tx-ox)*pace/u.Distance(tx,ty),oy+(ty-oy)*pace/u.Distance(tx,ty))){
+                x=tx;y=ty;
+            }
+        }
+        u.Walk(x,y,pace);
+        if(!this.Open(u.x,u.y)){this.fails++;u.x=ox;u.y=oy;this.Plan(u,goal);if(u.left<512){u.path[u.left]=this.Index(ox,oy);u.left++;}u.repath=20;}
+    }
+}
+
+

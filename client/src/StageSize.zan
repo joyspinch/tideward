@@ -1,0 +1,77 @@
+using System;
+using Zan.Gui;
+
+// GuiHost uses a physical stage. Preserve the user's logical client size across
+// DPI transitions, then let StageViewport map both graphics and pointer input.
+public class StageSize {
+    int percent;
+    int lastWidth;
+    int lastHeight;
+    double logicalWidth=1280;
+    double logicalHeight=720;
+    #if WINDOWS
+    [DllImport("user32", EntryPoint = "MonitorFromWindow")]
+    static extern nint MonitorFromWindow(nint hwnd,int flags);
+    [DllImport("user32", EntryPoint = "GetMonitorInfoW")]
+    static extern int GetMonitorInfoW(nint monitor,nint info);
+    [DllImport("user32", EntryPoint = "GetWindowRect")]
+    static extern int GetWindowRect(nint hwnd,nint rect);
+    [DllImport("user32", EntryPoint = "IsIconic")]
+    static extern int IsIconic(nint hwnd);
+    #endif
+    public void Sync(App app,bool testing){
+        int dpi=app.window.GetDpiScale();if(dpi<1){dpi=100;}
+        int top=app.window.GetTitlebarHeight();if(top<24){top=32*dpi/100;}
+        bool first=this.percent==0;
+        if(!first){
+            if(testing || app.window.IsMaximized() || app.window.IsFullScreen()){return;}
+            #if WINDOWS
+            if(StageSize.IsIconic(app.window.GetHandle())!=0){return;}
+            #endif
+            if(dpi==this.percent){
+                int w=app.window.ClientWidth();int h=app.window.ClientHeight()-top;
+                if(w>0 && h>0 && (w!=this.lastWidth || h!=this.lastHeight)){
+                    this.logicalWidth=w*100.0/dpi;this.logicalHeight=h*100.0/dpi;
+                    this.lastWidth=w;this.lastHeight=h;
+                }
+                return;
+            }
+        }
+        this.percent=dpi;
+        int width=(int)(this.logicalWidth*dpi/100+0.5);
+        int height=(int)(this.logicalHeight*dpi/100+0.5);
+        int left=0;int right=0;int upper=0;int lower=0;
+        #if WINDOWS
+        nint hwnd=app.window.GetHandle();nint screen=StageSize.MonitorFromWindow(hwnd,2);
+        nint mem=NativeMemory.Alloc(40);NativeMemory.Fill(mem,0,40);new Span<int>(mem,1)[0]=40;
+        if(StageSize.GetMonitorInfoW(screen,mem)!=0){
+            left=new Span<int>(mem+20,1)[0];upper=new Span<int>(mem+24,1)[0];
+            right=new Span<int>(mem+28,1)[0];lower=new Span<int>(mem+32,1)[0];
+            int aw=right-left;int ah=lower-upper-top;
+            if(width>aw || height>ah){
+                double fit=Math.Min(aw*0.98/width,ah*0.98/height);
+                if(fit>0){width=(int)(width*fit);height=(int)(height*fit);}
+            }
+        }
+        #endif
+        if(testing){
+            string forced=Environment.GetEnvironmentVariable("TIDE_SCALE");
+            if(forced!=""){int scale=Convert.ToInt32(forced);if(scale>=75 && scale<=250){width=1280*scale/100;height=720*scale/100;}}
+        }
+        this.lastWidth=width;this.lastHeight=height;
+        int minW=width*100/dpi;int minH=(height+top)*100/dpi;
+        app.SetMinSize(minW<800?minW:800,minH<482?minH:482);
+        app.SetClientSizeDev(width,height+top);
+        if(first){app.CenterWindow();}
+        #if WINDOWS
+        // Keep the suggested desktop position unless an edge would become inaccessible.
+        if(!first && right>left && StageSize.GetWindowRect(hwnd,mem)!=0){
+            int x=new Span<int>(mem,1)[0];int y=new Span<int>(mem+4,1)[0];
+            int px=x+width>right?right-width:x;int py=y+height+top>lower?lower-height-top:y;
+            if(px<left){px=left;}if(py<upper){py=upper;}
+            if(px!=x || py!=y){app.SetWindowPos(px,py);}
+        }
+        NativeMemory.Free(mem);
+        #endif
+    }
+}

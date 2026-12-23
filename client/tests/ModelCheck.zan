@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using Zan.Game.Render3D;
+using Zan.Modeling.Inspection;
+public class ModelCheck {
+    static bool CheckEyes(){
+        FaceRig rig=new FaceRig();Forge forge=new Forge(0,false);
+        int faces=0;
+        for(int hero=0;hero<15;hero++){
+            int id=rig.Profile(hero);if(id<0){continue;}
+            if(id!=faces){return false;}faces++;
+            rig.Fit(id,forge.Build(rig.Head(id)));
+            for(int p=0;p<rig.poses;p++){
+                Mesh3D mesh=rig.Build(p);float[] v=mesh.VertexArray();
+                List<Mesh3D> parts=new List<Mesh3D>();parts.Add(mesh);
+                MeshReport report=MeshInspector.Check(parts);
+                if(!report.Valid() || report.ReversedFaces>0 || report.NonUnitNormals>0){
+                    Console.WriteLine("eyes "+Convert.ToString(id)+" pose "+Convert.ToString(p)+" "+report.ToJson());return false;
+                }
+                int exposed=0;int lips=0;
+                for(int i=0;i<v.Length;i+=12){
+                    double s=v[i+6]*3-id%3;double t=v[i+7]*3-id/3;
+                    if(!(s>0 && s<1 && t>0 && t<1 && v[i+2]>6 && v[i+2]<16)){return false;}
+                    if(s>0.05){exposed++;}
+                    if(v[i+1]< -4){lips++;}
+                }
+                if(exposed!=((p==5 || p==11)?0:400)){return false;}
+                if(lips!=((id==1 || id==2)?0:203)){return false;}
+                if(lips>0){
+                    int line=v.Length-15*7*12+3*12;
+                    double gap=v[line+13]-v[line+1];
+                    if(gap<=0 || (p==11 && gap<0.8) || (p<8 && gap>0.25)){return false;}
+                }
+            }
+            for(int side=0;side<2;side++){
+                int shut=0;int longest=0;
+                for(int tick=0;tick<620;tick++){
+                    int state=rig.Pose(id,side,1,tick,0,100,0,0);
+                    if(state==5){shut++;if(shut>longest){longest=shut;}}else{shut=0;}
+                    if(state<0 || state>=rig.poses){return false;}
+                }
+                if(longest<2 || longest>4){return false;}
+            }
+        }
+        return faces==9 && rig.Pose(0,0,0,189,0,60,0,0)==5 && rig.Pose(0,0,0,197,0,60,0,0)==0
+            && rig.Pose(0,0,0,189,1,60,0,0)==7 && rig.Pose(0,0,0,189,1,2,0.2,0)==11;
+    }
+    // Lower half of filigree is split into nine tiles in Forge.Coiffure order.
+    // A misplaced UV can look like a second eye on an otherwise valid mesh.
+    static bool CheckPortraits(){
+        int[] parts=new int[]{1,25,27,31,33,38,40,41,44};
+        for(int team=0;team<2;team++){
+            Forge builder=new Forge(team,false);
+            for(int id=0;id<parts.Length;id++){
+                Mesh3D mesh=builder.Build(parts[id]);
+                float[] v=mesh.VertexArray();
+                int count=0;double bridge=0;double chin=0;
+                for(int i=0;i<v.Length;i+=12){
+                    if(v[i+7]<0.5){continue;}
+                    double u=v[i+6]*3-id%3;
+                    double t=(v[i+7]-0.5)*6-id/3;
+                    if(!(u>0 && u<1 && t>0 && t<1)){Console.WriteLine("tile "+Convert.ToString(id)+" uv "+Convert.ToString(u)+" "+Convert.ToString(t)+" vertex "+Convert.ToString(i/12));return false;}
+                    if(v[i+2]>bridge){bridge=v[i+2];}
+                    if(v[i+1]<chin){chin=v[i+1];}
+                    count++;
+                }
+                if(count!=25*64 || bridge<15 || chin> -10.5){Console.WriteLine("profile "+Convert.ToString(id)+" vertices "+Convert.ToString(count)+" bridge "+Convert.ToString(bridge)+" chin "+Convert.ToString(chin));return false;}
+            }
+        }
+        return true;
+    }
+    static bool CheckCloth(){
+        Cloak cloth=new Cloak();
+        for(int k=0;k<7;k++){
+            SkinnedMesh3D m=cloth.Build(k);float[] v=m.VertexArray();ushort[] ix=m.IndexArray();
+            if(m.VertexCount()!=1225 || m.IndexCount()!=6912){return false;}
+            for(int i=0;i<m.IndexCount();i++){if(ix[i]>=m.VertexCount()){return false;}}
+            for(int i=0;i<m.VertexCount()*16;i+=16){
+                double n=v[i+3]*v[i+3]+v[i+4]*v[i+4]+v[i+5]*v[i+5];double sum=0;
+                if(!(n>0.999 && n<1.001) || (int)(v[i+6]*4)!=k%4 || (int)(v[i+7]*2)!=k/4){return false;}
+                for(int j=0;j<4;j++){
+                    double w=v[i+j+12];double joint=v[i+j+8];
+                    if(!(joint>=0 && joint<12 && w>=0 && w<=1) || (i<49*16 && joint>=3 && w>0)){return false;}
+                    sum+=w;
+                }
+                if(!(sum>0.99999 && sum<1.00001)){return false;}
+            }
+        }
+        cloth.Pose(1,2,1,0.3,1,0);
+        return cloth.palette[0]==1 && cloth.palette[14]==0 && cloth.palette[11*16+6]>0.1;
+    }
+    public static void Main(){
+        if(!ModelCheck.CheckEyes()){Console.WriteLine("invalid eyes");return;}
+        Console.WriteLine("9 pairs of eyes, 7 mouths, 12 poses, blink, focus and recoil verified");
+        if(!ModelCheck.CheckPortraits()){Console.WriteLine("invalid facial geometry or atlas UV");return;}
+        Console.WriteLine("9 facial profiles, both teams, UV tiles verified");
+        if(!ModelCheck.CheckCloth()){Console.WriteLine("invalid cloth");return;}
+        Console.WriteLine("7 shared skinned mantles, 1225 vertices / 2304 triangles each, 12 joints");
+        List<Mesh3D> parts=new List<Mesh3D>();
+        for(int i=0;i<4;i++){
+            Forge foundry=new Forge(i/2,i%2==1);
+            for(int j=0;j<20;j++){parts.Add(foundry.Build(j));}
+            if(i%2==0){for(int j=20;j<62;j++){parts.Add(foundry.Build(j));}}
+            if(i==0){for(int j=62;j<=66;j++){parts.Add(foundry.Build(j));}}
+        }
+        Footing foot=new Footing();parts.Add(foot.Sole());
+        Mat4 boot=Mat4.Translate(121,6,64).Mul(Mat4.RotateAxis(0,1,0,1.5707963f));
+        Mat4 contact=foot.Floor(boot);
+        if(Math.Abs(contact.M3-125)>0.01 || Math.Abs(contact.M11-64)>0.01 || contact.M7!=0 || foot.Ink(boot)!=195){return;}
+        boot.M7=22;if(foot.Ink(boot)>26){return;}
+        Paving paving=new Paving();Valley map=new Valley();
+        parts.Add(paving.Roads(map));parts.Add(paving.Towers(map));
+        PineForms pines=new PineForms();
+        for(int i=0;i<3;i++){parts.Add(pines.Tree(i,false));parts.Add(pines.Tree(i,true));}
+        RidgeForms ridge=new RidgeForms();double[] hills=RidgeForms.Heights(map);double[] shade=new double[58081];
+        for(int i=0;i<ridge.anchors.Length/3;i++){
+            Mesh3D cliffs=ridge.Group(i,map,hills,shade);
+            if(cliffs.VertexCount()==0){Console.WriteLine("empty ridge "+Convert.ToString(i));return;}
+            float[] verts=cliffs.VertexArray();
+            for(int j=0;j<verts.Length;j+=12){
+                double x=verts[j];double y=verts[j+1];double z=verts[j+2];
+                if(y<0){continue;}
+                if(map.Open(x,z) || map.Open(x,z-y*0.882)){
+                    Console.WriteLine("ridge overlaps path "+Convert.ToString(i));return;
+                }
+            }
+            parts.Add(cliffs);
+        }
+        Breakers breakers=new Breakers();parts.Add(breakers.Ring());
+        Mesh3D stones=new Mesh3D();
+        for(int k=0;k<32;k++){breakers.Stone(stones,k*80,0,35,k*1.731);}
+        breakers.Contact(stones,0,0,24);parts.Add(stones);
+        SpellForms spells=new SpellForms();
+        try{
+            for(int i=0;i<SpellForms.Count;i++){parts.Add(spells.Build(i));}
+        }catch(Exception ex){Console.WriteLine(ex.Message);return;}
+        for(int j=0;j<parts.Count;j++){
+            List<Mesh3D> one=new List<Mesh3D>();one.Add(parts[j]);
+            MeshReport check=MeshInspector.Check(one);
+            if(!check.Valid() || check.NonUnitNormals>0 || check.ReversedFaces>0){Console.WriteLine("part "+Convert.ToString(j)+" "+check.ToJson());}
+        }
+        MeshReport report=MeshInspector.Check(parts);
+        Console.WriteLine(report.ToJson());
+        if(report.Valid() && report.NonUnitNormals==0 && report.ReversedFaces==0){Console.WriteLine("verified");}
+    }
+}
+
+

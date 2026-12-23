@@ -1,0 +1,78 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Kit;
+using Zan.Game.Graphics;
+using Zan.Game.Render3D;
+
+public class Banks {
+    // Atlas X, Y, maximum world radius. Keep the two fords open even when
+    // changing the map's grid, including the projected crown of each rock.
+    int[] blocks=new int[]{
+        433,266,19,442,271,26,448,274,15,457,279,33,468,283,18,477,290,23,486,294,14,
+        443,296,14,457,293,22,461,297,12,483,307,13,388,312,17,396,318,31,404,327,29,
+        412,334,21,423,339,19,463,386,26,471,390,16,481,394,20,498,397,12,532,352,14,
+        673,452,16,687,455,19,699,459,16,712,466,19,723,463,23,735,464,37,736,471,15,
+        772,509,22,777,502,30,787,504,38,792,518,27,798,527,35,811,538,30,818,542,23,
+        766,521,18,780,524,15,796,536,14,745,584,17,761,576,13,724,566,18,710,557,14};
+    public RidgeForms ridge=new RidgeForms();
+    int[] rock;
+    public bool showRidges=true;
+    public void Uplift(Canvas c,Valley map,double[] hills,double[] shade){
+        this.rock=new int[this.ridge.anchors.Length/3];
+        for(int j=0;j<this.rock.Length;j++){
+            Mesh3D m=this.ridge.Group(j,map,hills,shade);
+            if(m.VertexCount()>0){this.rock[j]=c.MeshUpload(m);}
+        }
+    }
+    int[] ids=new int[2];
+    int[] contact=new int[2];
+    string surface;
+    bool loaded;
+    bool Clear(Valley map,double x,double z,double r){
+        for(int i=(int)((x-r)/30);i<=(int)((x+r)/30);i++){
+            for(int j=(int)((z-1.68*r)/30);j<=(int)((z+r)/30);j++){
+                if(map.Open(i*30+15,j*30+15)){return false;}
+            }
+        }
+        return true;
+    }
+    public void Prepare(Canvas c,Valley map){
+        if(this.loaded){return;}
+        this.surface=CDraw.BlitSource(c,"assets/slate.png");
+        Breakers forms=new Breakers();
+        for(int side=0;side<2;side++){
+            Mesh3D m=new Mesh3D();Mesh3D shade=new Mesh3D();
+            for(int k=0;k<this.blocks.Length;k+=3){
+                if((this.blocks[k]<600)!=(side==0)){continue;}
+                double x=this.blocks[k]*4;double z=this.blocks[k+1]*16.0/3;double r=this.blocks[k+2];
+                while(r>=9 && !this.Clear(map,x,z,r)){r-=3;}
+                if(r<9){continue;}
+                double angle=k*1.731;
+                forms.Stone(m,x,z,r,angle);forms.Contact(shade,x,z,r);
+                for(int i=0;i<3;i++){
+                    double a=angle+i*2.34;double size=r*(0.29+0.12*Math.Cos(a));
+                    double px=x+Math.Cos(a)*r;double pz=z+Math.Sin(a)*r;
+                    if(this.Clear(map,px,pz,size)){forms.Stone(m,px,pz,size,a*3);forms.Contact(shade,px,pz,size);}
+                }
+            }
+            if(m.VertexCount()>0){this.ids[side]=c.MeshUpload(m);this.contact[side]=c.MeshUpload(shade);}
+        }
+        this.loaded=true;
+    }
+    public void Draw(Canvas c,Camera cam,Mat4 vp,bool shadows){
+        for(int i=0;this.showRidges && i<this.rock.Length;i++){
+            double x=this.ridge.anchors[i*3]*4;double z=this.ridge.anchors[i*3+1]*16.0/3;
+            if(this.rock[i]<=0 || Math.Abs(cam.x-x)>480+850/cam.zoom || Math.Abs(cam.y-z)>520+620/cam.zoom){continue;}
+            if(shadows){c.ShadowDraw(this.rock[i],Mat4.Identity());}
+            else{c.DrawMesh3DEx(this.rock[i],vp,Mat4.Identity(),-1,this.surface);}
+        }
+        for(int j=0;j<2;j++){
+            if(this.ids[j]<=0 || Math.Abs(cam.x-(j==0?1850:2970))>470+820/cam.zoom || Math.Abs(cam.y-(j==0?1760:2770))>480+630/cam.zoom){continue;}
+            if(shadows){c.ShadowDraw(this.ids[j],Mat4.Identity());}
+            else{
+                c.SetBlend3D(true,false);c.DrawMesh3DEx(this.contact[j],vp,Mat4.Identity(),-1,"");c.SetBlend3D(false,true);
+                c.DrawMesh3DEx(this.ids[j],vp,Mat4.Identity(),-1,this.surface);
+            }
+        }
+    }
+}

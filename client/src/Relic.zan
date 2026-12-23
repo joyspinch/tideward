@@ -1,0 +1,14 @@
+// Recipes use the one-based inventory IDs of the two component slots.
+public class Relic {
+    public string name;
+    public string key;
+    public string description;
+    public int left;
+    public int right;
+    public int fee;
+    public int cooldown;
+    public Relic(string title,string hotkey,string effect,int a,int b,int cost,int seconds){
+        this.name=title;this.key=hotkey;this.description=effect;
+        this.left=a;this.right=b;this.fee=cost;this.cooldown=seconds*50;
+    }
+}

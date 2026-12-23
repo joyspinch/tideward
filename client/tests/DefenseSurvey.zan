@@ -1,0 +1,48 @@
+using System;
+public class DefenseSurvey {
+    static string N(int n){return Convert.ToString(n);}
+    public static void Main(){
+        Console.WriteLine("size,level,mode,ticks,winner,pressure,empty,stacked,waves,unmet,isolated,unsupported,heals,haste,towerLocks,earlyLocks,markedLocks,siegeShots");
+        for(int size=3;size<=5;size++){for(int level=1;level<=2;level++){for(int mode=1;mode<=3;mode++){
+            Battle g=new Battle(mode%2,size,size);g.difficulty=level;
+            int heals=0;int haste=0;
+            int locks=0;int early=0;int marked=0;int shots=0;
+            int pressure=0;int empty=0;int stacked=0;int waves=0;int unmet=0;int isolated=0;int unsupported=0;
+            while(g.result==0 && g.tick<26000){
+                MatchScript.Play(g,mode);g.Step();
+                // Windup starts after Effects, so a new basic attack is counted
+                // once, even if its target subsequently escapes or dies.
+                for(int i=0;i<g.fx.Count;i++){
+                    Ripple e=g.fx[i];if(e.tag!=0 || e.source==g.me || e.target==g.me){continue;}
+                    if(e.source.role==1 && e.target.role==2 && e.windup==2){
+                        locks++;
+                        if(g.tick<10500){early++;}
+                        if(e.target.marked>0){marked++;}
+                    }
+                    if(e.source.role==2 && e.target.role==1 && e.windup>0 && e.windup==e.windupSpan){shots++;}
+                }
+                // Count the actual cooldown start, including same-step purchases.
+                for(int i=g.heroStart+1;i<g.campStart;i++){
+                    Fighter bot=g.units[i];
+                    if(bot.potionCD==400){if(bot.haste==250){haste++;}else{heals++;}}
+                }
+                if(g.tick%25!=0){continue;}
+                for(int k=0;k<8;k++){
+                    Fighter t=g.units[k];if(t.role!=1 || t.life==0){continue;}
+                    int own=0;int foes=0;int wave=0;
+                    for(int j=g.heroStart;j<g.units.Count;j++){
+                        Fighter u=g.units[j];if(u.life==0 || u.role==5){continue;}
+                        double d=t.Distance(u.x,u.y);
+                        if(u.side==t.side){if(u.role==2 && d<490){own++;}}
+                        else if(u.role==2 && d<434 && g.Spotted(t.side,u)){foes++;}
+                        else if(u.role>=3 && d<t.reach){wave++;}
+                    }
+                    if(foes>0 || wave>=2){pressure++;if(own==0){empty++;}if(own>=foes+2 && own>=3){stacked++;}}
+                    if(foes==0 && wave>=2){waves++;if(own==0){unmet++;}}
+                    if(foes==1){isolated++;if(own==0){unsupported++;}}
+                }
+            }
+            Console.WriteLine(DefenseSurvey.N(size)+","+DefenseSurvey.N(level)+","+DefenseSurvey.N(mode)+","+DefenseSurvey.N(g.tick)+","+DefenseSurvey.N(g.result)+","+DefenseSurvey.N(pressure)+","+DefenseSurvey.N(empty)+","+DefenseSurvey.N(stacked)+","+DefenseSurvey.N(waves)+","+DefenseSurvey.N(unmet)+","+DefenseSurvey.N(isolated)+","+DefenseSurvey.N(unsupported)+","+DefenseSurvey.N(heals)+","+DefenseSurvey.N(haste)+","+DefenseSurvey.N(locks)+","+DefenseSurvey.N(early)+","+DefenseSurvey.N(marked)+","+DefenseSurvey.N(shots));
+        }}}
+    }
+}

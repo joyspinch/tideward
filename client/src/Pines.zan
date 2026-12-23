@@ -1,0 +1,120 @@
+using System;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Render3D;
+using Zan.Game.Kit;
+
+// Grove locations in the same map reference as the lane control points.
+public class Pines {
+    int[] groves=new int[]{
+        108,205, 180,241, 260,197, 346,335, 413,382, 520,248, 560,205, 728,258,
+        825,205, 880,234, 841,377, 775,465, 676,386, 705,611, 625,611, 604,654,
+        520,592, 445,617, 326,524, 253,532, 317,458, 362,631, 256,673, 498,659,
+        299,766, 465,776, 728,732, 869,680, 1002,567, 1038,431, 1093,346, 1117,191,
+        642,80, 478,112, 354,143, 140,282, 101,431, 80,541, 67,668, 148,843,
+        1163,493, 816,66, 763,334, 628,195, 714,500, 904,332, 441,352, 352,395,
+        275,317, 510,385, 543,331, 677,270, 585,531, 815,493, 916,274, 309,547,
+        185,137, 950,615, 757,798, 89,347, 325,113, 809,762, 961,750, 1111,647,
+        177,487, 138,467, 316,399, 381,345, 343,449, 590,220, 673,245, 883,369,
+        911,484, 729,588, 611,586, 486,596, 310,571, 449,155, 544,111, 816,179,
+        314,410, 311,408, 324,406, 300,414, 402,366, 413,371, 381,368, 424,389,
+        390,461, 411,459, 350,473, 281,534, 269,555, 301,489, 372,467, 318,501,
+        740,415, 737,401, 697,395, 660,228, 634,545, 524,602, 602,308, 809,494,
+        552,239, 829,404, 769,274, 931,309, 583,206, 435,138, 156,479, 785,189};
+    int[] ids=new int[3];
+    int[] casts=new int[3];
+    int count;
+    int[] kind;
+    double[] phase;
+    Mat4[] roots;
+    int[] visible;
+    int shown;
+    float[] light=new float[]{-0.6f,0.8f,0.32f};
+    float[] sun=new float[]{0.42f,0.36f,0.26f};
+    float[] fill=new float[]{0.71f,0.75f,0.82f};
+    float[] flat=new float[]{1f,1f,1f};
+    float[] none=new float[0];
+    // Keep the crown out of paths at ground level and higher on the slope.
+    bool Clear(Valley map,double x,double z,double h,float size){
+        for(int j=0;j<=5;j++){
+            double r=(j<3?53:(j<5?29:8))*size;
+            double y=z-0.882*h+size*(20-j*40);
+            if(map.Open(x,y) || map.Open(x+r,y) || map.Open(x-r,y)){return false;}
+        }
+        for(int i=0;i<this.count;i++){
+            Mat4 m=this.roots[i];double dx=m.M3-x;double dz=m.M11-z;
+            if(dx*dx+dz*dz<2025*(size+m.M0)*(size+m.M0)){return false;}
+        }
+        return true;
+    }
+    public void Plant(Canvas c,Valley map,double[] hills,double[] shade,byte[] coverage,RidgeForms ridge){
+        PineForms forms=new PineForms();this.count=0;
+        int capacity=this.groves.Length*2;
+        this.kind=new int[capacity];this.phase=new double[capacity];
+        this.roots=new Mat4[capacity];this.visible=new int[capacity];
+        for(int i=0;i<3;i++){
+            this.ids[i]=c.MeshUpload(forms.Tree(i,false));this.casts[i]=c.MeshUpload(forms.Tree(i,true));
+        }
+        for(int k=0;k<this.groves.Length;k+=2){
+            for(int i=0;i<4;i++){
+                double a=k*7.7+i*2.39;
+                double x=this.groves[k]*4.0+(i==0?0:Math.Sin(a)*99);
+                double z=this.groves[k+1]*16.0/3.0+(i==0?0:Math.Cos(a)*92);
+                if(Math.Abs(z-x+95)<317 || map.Open(x,z)){continue;}
+                if(ridge.Blocked(x,z)){continue;}
+                double h=RidgeForms.Height(hills,x,z);
+                // The painted trail bends between grid samples. Reject an
+                // exposed root even if the navigation cell itself is closed.
+                int cellX=(int)(x/20+0.5);int cellZ=(int)((z-0.882*h)/20+0.5);
+                bool trail=false;
+                for(int dz=-1;dz<=1;dz++){
+                    for(int dx=-1;dx<=1;dx++){
+                        if(coverage[58081+(cellZ+dz)*241+cellX+dx]>30){trail=true;}
+                    }
+                }
+                if(trail){continue;}
+                float size=(float)((i==0?1.0:0.69)+0.14*Math.Cos(a*3));
+                // Fit smaller trees on narrow spurs without moving the lane.
+                while(size>0.4f && !this.Clear(map,x,z,h,size)){size-=0.12f;}
+                if(size<=0.4f){continue;}
+                int n=this.count++;this.kind[n]=(i+k)%3;this.phase[n]=a;
+                this.roots[n]=Mat4.Translate((float)x,(float)h,(float)z).Mul(Mat4.Scale(size,size,size));
+                for(int b=(int)(z/20)-6;b<=(int)(z/20)+6;b++){
+                    for(int j=(int)(x/20)-6;j<=(int)(x/20)+6;j++){
+                        if(b<0 || b>240 || j<0 || j>240){continue;}
+                        double dx=j*20-x;double dz=b*20-z;
+                        double falloff=Math.Max(0.0,1-(dx*dx+dz*dz)/(9200*size*size));
+                        int cell=b*241+j;shade[cell]=Math.Max(shade[cell],0.66*falloff*falloff);
+                    }
+                }
+            }
+        }
+    }
+    public void Pose(Camera cam,double time){
+        this.shown=0;
+        for(int i=0;i<this.count;i++){
+            Mat4 m=this.roots[i];
+            if(Math.Abs(cam.x-m.M3)>850/cam.zoom+320 || Math.Abs(cam.y-m.M11)>620/cam.zoom+320){continue;}
+            double a=this.phase[i];
+            m.M1=(float)(m.M0*(Math.Sin(time*0.038+a)*0.014+Math.Cos(time*0.083+a*0.6)*0.007));
+            m.M9=(float)(m.M0*Math.Cos(time*0.046+a)*0.009);
+            this.roots[i]=m;this.visible[this.shown++]=i;
+        }
+    }
+    public void Shadows(Canvas c){
+        for(int i=0;i<this.shown;i++){
+            int n=this.visible[i];int key=this.casts[this.kind[n]];
+            if(key>0){c.ShadowDraw(key,this.roots[n]);}
+        }
+    }
+    public void Draw(Canvas c,Mat4 vp,Camera cam,bool sunlit){
+        c.BeginFrame3D();c.SetCull3D(0);
+        if(sunlit){c.SetLights3D(this.light,this.sun,this.fill);}
+        for(int i=0;i<this.shown;i++){
+            int n=this.visible[i];Mat4 m=this.roots[n];int key=this.ids[this.kind[n]];
+            if(key<=0 || Math.Abs(cam.x-m.M3)>780/cam.zoom+115 || m.M11<cam.y-610/cam.zoom-110 || m.M11>cam.y+460/cam.zoom+315){continue;}
+            c.DrawMesh3DEx(key,Mat4.Mul(vp,m),m,-1,"");
+        }
+        c.SetLights3D(this.none,this.none,this.flat);c.EndFrame3D();
+    }
+}

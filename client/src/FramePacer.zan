@@ -1,0 +1,50 @@
+using System;
+
+// Bound the number of outstanding 3D frames. The CPU can prepare this frame
+// while the GPU draws the previous one. Never wait for the frame just queued.
+public class FramePacer {
+    #if WINDOWS
+    [DllImport("opengl32", EntryPoint = "wglGetCurrentContext")]
+    static extern nint Current();
+    [DllImport("opengl32", EntryPoint = "wglGetProcAddress")]
+    static extern nint Lookup(nint name);
+    nint context;
+    nint create;
+    nint wait;
+    nint release;
+    nint pending;
+    static nint Proc(string key){
+        nint name=Marshal.StringToHGlobalUtf8(key);
+        if(name==0){return 0;}
+        nint entry=FramePacer.Lookup(name);Marshal.FreeHGlobal(name);
+        // Some Windows GL drivers return sentinel addresses on lookup failure.
+        if(entry==0 || entry==1 || entry==2 || entry==3 || entry==(nint)-1){return 0;}
+        return entry;
+    }
+    void Drop(){
+        if(this.pending!=0){NativeMemory.InvokeVoid(this.release,this.pending);this.pending=0;}
+    }
+    #endif
+    public void Submit(bool enabled){
+        #if WINDOWS
+        if(!enabled && this.pending==0){return;}
+        nint current=FramePacer.Current();
+        if(current==0){return;}
+        if(current!=this.context){
+            // Sync handles belong to the context that created them.
+            this.context=current;this.pending=0;
+            this.create=FramePacer.Proc("glFenceSync");this.wait=FramePacer.Proc("glClientWaitSync");
+            this.release=FramePacer.Proc("glDeleteSync");
+        }
+        if(!enabled){this.Drop();return;}
+        if(this.create==0 || this.wait==0 || this.release==0){return;}
+        if(this.pending!=0){
+            // GL_SYNC_FLUSH_COMMANDS_BIT. Limit each wait to 100 ms even if the device stalls.
+            uint status=NativeMemory.Invoke<uint>(this.wait,this.pending,1U,100000000UL);
+            this.Drop();
+            if(status==0x911DU){this.wait=0;return;}
+        }
+        this.pending=NativeMemory.Invoke<nint>(this.create,0x9117U,0U);
+        #endif
+    }
+}

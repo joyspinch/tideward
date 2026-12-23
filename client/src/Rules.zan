@@ -1,0 +1,87 @@
+using System;
+
+// Hero order is shared with the draft. Durations use the 50 Hz battle clock.
+// Damage coefficients are integer percentages. Round once per individual hit.
+public class Rules {
+    int[] health=new int[]{480,600,520,455,595,535,525};
+    int[] attack=new int[]{30,39,29,36,40,49,30};
+    int[] reach=new int[]{172,93,182,84,124,198,164};
+    int[] interval=new int[]{28,35,33,21,33,37,32};
+    double[] speed=new double[]{3.45,3.32,3.35,3.68,3.25,3.12,3.29};
+    int[] lifeGrowth=new int[]{27,40,28,29,36,26,31};
+    int[] attackGrowth=new int[]{3,3,2,3,3,3,2};
+    int[] cooldown=new int[]{135,400,220,800, 150,345,240,850, 145,375,235,800, 108,380,145,780, 158,415,245,830, 150,400,240,870, 140,360,260,840};
+    int[] ranges=new int[]{275,125,135,310, 275,125,135,310, 320,235,135,310, 120,0,185,310, 255,125,135,310, 370,0,155,346, 300,260,135,310};
+    int[] qBase=new int[]{94,72,110,92,55,121,86};
+    int[] qGrowth=new int[]{5,4,6,5,3,5,4};
+    int[] qMagic=new int[]{62,65,88,58,52,98,80};
+    int[] qBlade=new int[]{11,9,6,13,5,10,5};
+    int[] rBase=new int[]{158,143,68,164,155,86,45};
+    int[] rGrowth=new int[]{9,8,4,9,8,3,2};
+    int[] rMagic=new int[]{65,60,29,45,70,46,25};
+    int[] rBlade=new int[]{20,15,5,21,16,7,3};
+    public string[] traits=new string[]{"逐浪","回震","潮印","收割","重戟","正中","新芽","寒流","防线","星泉","汲取","凿甲","连雷","回春","伏击"};
+    public string[] details=new string[]{"连续命中同一英雄，第三箭追加伤害并缩短 Q 冷却 0.6 秒，间隔上限 3 秒","开盾期间受敌方英雄攻击，4 秒内下一次对英雄普攻追加伤害","Q 命中英雄留下 3 秒潮印，R 消耗印记追加一次伤害","对生命低于三分之一的英雄增伤 25%，击败英雄刷新 E","同次 Q 对同一目标的后续两戟各造成 55% 伤害","Q 中心 42 范围额外造成 25% 伤害","W 每净化一名减速英雄，额外为该英雄恢复 28 生命"};
+    string[] expedition=new string[]{
+        "普攻英雄减速 0.48 秒，对已减速的英雄额外造成 10 伤害",
+        "W 为范围内友方英雄提供至少 52 护盾，持续 2.4 秒",
+        "Q 同时治疗范围内友方英雄，恢复 48 加三分之一技强",
+        "Q 命中英雄，恢复实际伤害的 40%",
+        "每轮 Q 首次命中每名英雄时，追加其生命上限 5% 的伤害",
+        "W 期间普攻命中英雄缩短 Q 冷却 0.36 秒",
+        "R 每次为生命低于一半的友方英雄额外恢复 32 生命",
+        "E 加速 1.2 秒，2.2 秒内下次普攻英雄追加 40 伤害并减速 2 秒"};
+    public string Trait(Fighter f){return f.heroId<7?this.details[f.heroId]:this.expedition[f.heroId-7];}
+    int[] expeditionLife=new int[]{505,630,530,440,565,490,510,420};
+    int[] expeditionAttack=new int[]{30,35,30,29,36,44,29,31};
+    public void Init(Fighter f){
+        int i=f.style;f.life=this.health[i];f.cap=f.life;f.damage=this.attack[i];f.period=this.interval[i];f.reach=this.reach[i];f.speed=this.speed[i];
+        if(f.heroId>=7){
+            f.cap=this.expeditionLife[f.heroId-7];f.life=f.cap;f.damage=this.expeditionAttack[f.heroId-7];
+        }
+    }
+    public int Experience(Fighter f,int ticks){return ticks+f.lastHits*100+f.takedowns*300;}
+    public void Grow(Fighter f){
+        f.level++;int bonus=this.lifeGrowth[f.style];f.cap+=bonus;f.damage+=this.attackGrowth[f.style];if(f.life>0){f.Heal(bonus);}
+    }
+    public int Cool(int style,int slot){return this.cooldown[4*style+slot];}
+    public int Range(int style,int slot){return this.ranges[4*style+slot];}
+    public int Q(Fighter f){int i=f.style;return this.qBase[i]+(f.level-1)*this.qGrowth[i]+f.spellPower*this.qMagic[i]/100+(f.items[0]?this.qBlade[i]:0);}
+    public int R(Fighter f){int i=f.style;return this.rBase[i]+(f.level-1)*this.rGrowth[i]+f.spellPower*this.rMagic[i]/100+(f.items[0]?this.rBlade[i]:0);}
+    public int Heal(Fighter f,bool self){
+        int s=f.style;
+        if(s==6){return (self?111:110)+f.spellPower*4/5;}
+        if(s==2){return (self?98:76)+f.spellPower/2;}
+        return self?(s==1?74:95):48;
+    }
+    public int Pulse(Fighter f){return 34+f.spellPower/4;}
+    public int Ward(Fighter f){return f.style==4?94:(f.style==2?74:(f.style==1?76:(f.style==3?72:62)));}
+    public int AllyWard(Fighter f){return f.style==1?this.Ward(f):this.Ward(f)*2/3;}
+    public int Shock(Fighter f){return 48+(f.items[0]?9:0)+f.spellPower/2;}
+    public int Mine(Fighter f){return 72+f.spellPower;}
+    public int Bonus(Fighter f){return (f.style==0?19:(f.style==1?24:39))+f.level*2+f.spellPower/4;}
+    public string Seconds(int ticks){int rest=ticks%50*2;return Convert.ToString(ticks/50)+(rest==0?"":("."+(rest<10?"0":"")+Convert.ToString(rest)))+" 秒";}
+    public string Tip(Fighter f,int slot){
+        int i=f.style;string q=Convert.ToString(this.Q(f));string r=Convert.ToString(this.R(f));
+        if(slot==0){
+            if(i<2){return "直线穿透  "+q+" 伤害，减速 48% 持续 1.54 秒";}
+            if(i==2){return "延迟 0.36 秒，半径 85 造成 "+q+" 伤害"+(f.heroId==9?"，友军恢复 "+Convert.ToString(48+f.spellPower/3):"，附加潮印");}
+            if(i==3){return "立即环斩，周围敌人受到 "+q+" 伤害";}
+            if(i==4){return "扇形三戟  "+q+" / 戟，近身全中 "+Convert.ToString(this.Q(f)+2*(this.Q(f)*55/100))+"，附带减速";}
+            if(i==5){return "延迟 0.44 秒，半径 94 造成 "+q+" 伤害，中心 "+Convert.ToString(this.Q(f)*5/4);}
+            return "半径 97 造成 "+q+" 伤害，减速 48% 持续 1.8 秒";
+        }
+        if(slot==1){
+            if(i==5){return "重置普攻，攻击间隔减半，持续 3 秒";}
+            string hp="自身恢复 "+Convert.ToString(this.Heal(f,true));
+            if(i!=3){hp+="，友军恢复 "+Convert.ToString(this.Heal(f,false));}
+            if(i==6){return hp+"，净化减速并额外回复 28";}
+            return hp+"，减伤约 67% 持续 "+this.Seconds(this.Ward(f))+(i==1?"，震伤 "+Convert.ToString(this.Shock(f)):(i==3?"，加速 45% 持续 2.4 秒":"，友军 "+this.Seconds(this.AllyWard(f))));
+        }
+        if(slot==2){return "突进并重置普攻"+(i==5?"，起点爆炸造成 "+Convert.ToString(this.Mine(f))+" 伤害":(i==6?"，减伤约 67% 持续 1.3 秒":"，受地形阻挡"));}
+        if(i==2){return "半径 121，三次各 "+r+" 伤害"+(f.heroId==9?"":"，潮印追加 "+Convert.ToString(this.Bonus(f)));}
+        if(i==5){return "直线三轮轰炸，每轮半径 92，单次 "+r+" 伤害";}
+        if(i==6){return "半径 155，三次各造成 "+r+" 伤害并回复 "+Convert.ToString(this.Pulse(f))+" 生命";}
+        return "延迟 "+this.Seconds(i==3?16:(i==4?45:36))+"，半径 "+Convert.ToString(i==3?83:(i==4?153:107))+" 造成 "+r+" 伤害";
+    }
+}

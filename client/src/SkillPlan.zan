@@ -1,0 +1,61 @@
+using System;
+
+// World-space targeting shared by the HUD, player and AI. No resource spend,
+// facing changes, effect creation or random draws while previewing.
+public class SkillPlan {
+    public const int HitWidth=30;
+    public const int DirectHit=42;
+    public const int Mine=100;
+    public int reach;
+    public int radius;
+    public int count;
+    public bool line;
+    public bool blocked;
+    public double[] x=new double[3];
+    public double[] y=new double[3];
+    public double requestedX;
+    public double requestedY;
+    public void Solve(Battle g,Fighter a,int slot,double px,double py){
+        int style=a.style;
+        this.reach=g.rules.Range(style,slot);this.count=1;this.radius=0;
+        this.blocked=false;this.line=false;
+        double len=a.Distance(px,py);double dx=1;double dy=0;
+        if(len>0.1){dx=(px-a.x)/len;dy=(py-a.y)/len;}
+        if(len>this.reach){px=a.x+dx*this.reach;py=a.y+dy*this.reach;}
+        this.requestedX=px;this.requestedY=py;
+        this.x[0]=px;this.y[0]=py;
+        if(slot==1 || (slot==0 && style==3)){
+            this.x[0]=a.x;this.y[0]=a.y;this.radius=this.reach;return;
+        }
+        if(slot==2){
+            double distance=Math.Min((double)this.reach,len);
+            this.x[0]=a.x;this.y[0]=a.y;
+            for(int j=1;j<=32;j++){
+                double tx=a.x+dx*distance*j/32;double ty=a.y+dy*distance*j/32;
+                if(!g.valley.Open(tx,ty)){this.blocked=true;break;}
+                this.x[0]=tx;this.y[0]=ty;
+            }
+            return;
+        }
+        if(slot==0){
+            this.line=style<2 || style==4;
+            if(this.line){
+                this.radius=SkillPlan.HitWidth;this.count=style==4?3:1;
+                for(int j=0;j<this.count;j++){
+                    double angle=(j-this.count/2)*0.34;
+                    double c=Math.Cos(angle);double s=Math.Sin(angle);
+                    this.x[j]=a.x+this.reach*(dx*c-dy*s);
+                    this.y[j]=a.y+this.reach*(dy*c+dx*s);
+                }
+            }else{this.radius=style==2?85:(style==5?94:97);}
+            return;
+        }
+        this.radius=style==2?121:(style==3?83:(style==4?153:(style==5?92:(style==6?155:107))));
+        if(style==5){
+            this.count=3;
+            for(int j=0;j<3;j++){
+                this.x[j]=px+(j-1)*78*dx;this.y[j]=py+(j-1)*78*dy;
+            }
+        }
+    }
+}

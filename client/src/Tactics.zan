@@ -1,0 +1,697 @@
+using System;
+
+// Combat decisions use visible units, public attack animations and telegraphs.
+// No reading player inputs, intended paths, uncast spells or future positions.
+public class Tactics {
+    // Budget for the next attack and any projectile that is already committed.
+    public int TowerRisk(Battle g,Fighter tower,Fighter hero){
+        int power=tower.TowerPower(hero);
+        if(tower.reload==0){return power;}
+        for(int i=0;i<g.fx.Count;i++){
+            Ripple shot=g.fx[i];
+            if(shot.tag==0 && shot.source==tower && shot.target==hero){
+                power+=shot.power;
+                if(shot.windup>0 && tower.lockOn==hero && tower.heat<3){power+=14;}
+            }
+        }
+        return power;
+    }
+    public bool CanDive(Battle g,Fighter tower,Fighter hero,double nearest){
+        if(hero.marked>0){return false;}
+        int hp=hero.life+hero.barrier;
+        int risk=this.TowerRisk(g,tower,hero);
+        if(hp<=risk){return false;}
+        if(tower.life<=hero.damage*2){return true;}
+        return g.tick>=10500*g.season && hero.life*2>=hero.cap && nearest>300 && hp>risk+tower.TowerPower(hero);
+    }
+    public string[] action=new string[]{"推进","压制","拉扯","避险","撤退","守塔","支援","夺蟹","等兵","集火","护援","追击","换位","拆塔","攻核心","合推","护兵"};
+    // A dying front minion can disappear before the hero gets a single swing.
+    // Deduct visible incoming shots, then reserve one more hit for a lone tank.
+    public bool WaveCover(Battle g,Fighter tower){
+        int survivors=0;
+        for(int i=g.troopStart;i<g.units.Count;i++){
+            Fighter guard=g.units[i];
+            if(guard.side==tower.side || guard.life<=0 || guard.Distance(tower.x,tower.y)>tower.reach){continue;}
+            int hp=guard.life;
+            for(int j=0;j<g.fx.Count;j++){
+                Ripple shot=g.fx[j];
+                if(shot.tag!=0 || shot.target!=guard || shot.side!=tower.side){continue;}
+                if(shot.source!=tower && (shot.windup>0 || !g.Spotted(guard.side,shot.source))){continue;}
+                hp-=shot.power;
+            }
+            if(hp<=0){continue;}
+            survivors++;
+            if(hp>tower.damage || survivors>=2){return true;}
+        }
+        return false;
+    }
+    // Step away from the tower even when the radial exit runs into a wall.
+    public void LeaveRange(Battle g,Fighter u,Fighter tower,double pace){
+        Fighter home=g.units[u.side*4];
+        double gap=tower.Distance(u.x,u.y);
+        if(gap<1){g.valley.Travel(u,home.x,home.y,pace);return;}
+        double dx=(u.x-tower.x)/gap;double dy=(u.y-tower.y)/gap;
+        for(int i=0;i<7;i++){
+            double angle=((i+1)/2)*(i%2==1?0.50:-0.50);
+            double c=Math.Cos(angle);double s=Math.Sin(angle);
+            double x=u.x+(dx*c-dy*s)*pace;double y=u.y+(dx*s+dy*c)*pace;
+            if(g.valley.Open(x,y)){u.goal=-1;u.Walk(x,y,pace);return;}
+        }
+        g.valley.Travel(u,home.x,home.y,pace);
+    }
+    // The closest visible minion can be on the far side of the tower. Only
+    // close on a blocker if the straight approach stays outside tower range.
+    public Fighter Blocker(Battle g,Fighter u,Fighter tower){
+        Fighter best=null;double near=515;
+        for(int i=g.troopStart;i<g.units.Count;i++){
+            Fighter v=g.units[i];
+            if(v.life<=0 || v.side==u.side || v.Distance(tower.x,tower.y)<=tower.reach){continue;}
+            double gap=u.Distance(v.x,v.y);
+            if(gap>=near || !g.Spotted(u.side,v)){continue;}
+            if(gap>u.reach){
+                double dx=v.x-u.x;double dy=v.y-u.y;
+                double t=((tower.x-u.x)*dx+(tower.y-u.y)*dy)/(gap*gap);
+                t=Math.Max(0.0,Math.Min(t,1.0-u.reach/gap));
+                if(tower.Distance(u.x+t*dx,u.y+t*dy)<tower.reach+6){continue;}
+            }
+            near=gap;best=v;
+        }
+        return best;
+    }
+    public bool Unsafe(Battle g,Fighter u,double x,double y){
+        for(int j=1;j<=3;j++){
+            Fighter t=g.units[(1-u.side)*4+j];
+            if(t.life>0 && t.Distance(x,y)<t.reach+10){return true;}
+        }
+        return false;
+    }
+    // Every attacker inside this radius is within the patient's sight, except in brush.
+    public Fighter ThreatOf(Battle g,Fighter ally){
+        Fighter found=null;double nearest=99999.0;
+        for(int i=g.heroStart;i<g.campStart;i++){
+            Fighter v=g.units[i];if(v.side==ally.side || v.life<=0){continue;}
+            double d=v.Distance(ally.x,ally.y);
+            if(d<nearest && d<=v.reach+35 && !g.Concealed(ally.side,v)){nearest=d;found=v;}
+        }
+        return found;
+    }
+    // The current focus can be a distant caster while a different enemy dives.
+    // Use visible pressure for movement without changing the attack order.
+    public Fighter Diver(Battle g,Fighter u){
+        Fighter nearest=null;double gap=999;int nearby=0;bool covered=false;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter v=g.units[j];if(v.life<=0 || v==u){continue;}
+            double distance=u.Distance(v.x,v.y);
+            if(v.side==u.side){
+                if(!v.retreat && v.reach<160 && distance<310){covered=true;}
+                continue;
+            }
+            if(distance>310 || g.Concealed(u.side,v)){continue;}
+            nearby++;
+            if(v.reach<160 && distance<=v.reach+20 && distance<gap){nearest=v;gap=distance;}
+        }
+        // Healthy backliners without a front line keep their escape in reserve.
+        // The gunner can also punish the dive with the mine left at takeoff.
+        if(!covered && u.style!=5 && u.life*4>u.cap*3){return null;}
+        return nearby>=2?nearest:null;
+    }
+    int Incoming(Battle g,Fighter u,double x,double y){
+        int damage=0;
+        for(int j=0;j<g.fx.Count;j++){
+            Ripple e=g.fx[j];
+            if(e.tag!=4 || e.side==u.side || e.time>e.warningSpan || e.time>24){continue;}
+            double dx=e.x-x;double dy=e.y-y;
+            if(dx*dx+dy*dy<=e.radius*e.radius && g.Sees(u.side,e.x,e.y)){damage+=e.power;}
+        }
+        return damage;
+    }
+    const int Rejected=-1000;
+    double Landing(Battle g,Fighter u,Fighter focus,double x,double y){
+        if(this.Unsafe(g,u,x,y) || this.Incoming(g,u,x,y)>0){return Tactics.Rejected;}
+        double margin=90;double support=0;int ranged=0;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter v=g.units[j];if(v==u || v.life<=0){continue;}
+            double gap=v.Distance(x,y);
+            if(v.side==u.side){
+                if(!v.retreat && v.life*4>=v.cap && gap>=60 && gap<=210){
+                    support=Math.Max(support,v.reach<160?35.0:18.0);
+                }
+            }else if(gap<320 && g.Spotted(u.side,v)){
+                if(v.reach<160){margin=Math.Min(margin,gap-v.reach);}
+                else if(gap<=v.reach){ranged++;}
+            }
+        }
+        if(margin<15){return Tactics.Rejected;}
+        return margin+support-ranged*26+(focus.Distance(x,y)<=u.reach?48:0);
+    }
+    SkillPlan landing=new SkillPlan();
+    // Count fighters who can actually contest the landing, not the takeoff.
+    // Allow a short approach during the eight ticks of travel.
+    bool Covered(Battle g,Fighter u,Fighter target,double x,double y){
+        if(this.Unsafe(g,u,x,y) || target.Distance(x,y)>u.reach){return false;}
+        if(this.Incoming(g,u,x,y)>=u.life+u.barrier){return false;}
+        int friends=1;int enemies=0;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter v=g.units[j];
+            if(v==u || v.life<=0 || v.Distance(x,y)>v.reach+25){continue;}
+            if(v.side==u.side){
+                if(!v.retreat && v.life*4>=v.cap){friends++;}
+            }else if(g.Spotted(u.side,v)){enemies++;}
+        }
+        // Only accept a local one-hero deficit with support or high health.
+        return friends>=enemies || ((friends>=2 || u.life*4>u.cap*3) && friends+1>=enemies);
+    }
+    public bool Engage(Battle g,Fighter u,Fighter target,double distance,int level){
+        if(!u.Ready(2)){return false;}
+        double x=target.x;double y=target.y;
+        if(g.TeamHeroes(1-u.side)>1){
+            this.landing.Solve(g,u,2,x,y);
+            if(!this.Covered(g,u,target,this.landing.x[0],this.landing.y[0])){
+                // Stay on the near side of the target, inside basic attack reach.
+                double offset=(u.reach-12)/distance;
+                x+=(u.x-x)*offset;y+=(u.y-y)*offset;
+                this.landing.Solve(g,u,2,x,y);
+                if(!this.Covered(g,u,target,this.landing.x[0],this.landing.y[0])){return false;}
+            }
+        }
+        g.BotCast(u,2,x,y,level);u.plan=11;return true;
+    }
+    // Resolve the same clipped path the spell will use. A wall can turn a
+    // nominal escape into a two-step dash, or the retreat can cross a mine.
+    public bool Withdraw(Battle g,Fighter u,Fighter threat,int level){
+        double gap=u.Distance(threat.x,threat.y);if(gap<1 || !u.Ready(2)){return false;}
+        double dx=(u.x-threat.x)/gap;double dy=(u.y-threat.y)/gap;
+        double reach=g.rules.Range(u.style,2);double best=0;double bx=0;double by=0;
+        Fighter home=g.units[u.side*4];double start=u.Distance(home.x,home.y);
+        for(int i=-3;i<=3;i++){
+            double s=Math.Sin(i*0.46);double c=Math.Cos(i*0.46);
+            this.landing.Solve(g,u,2,u.x+reach*(dx*c-dy*s),u.y+reach*(dy*c+dx*s));
+            double x=this.landing.x[0];double y=this.landing.y[0];
+            double gain=threat.Distance(x,y)-gap;
+            if(gain<reach*0.42 || this.Unsafe(g,u,x,y) || this.Incoming(g,u,x,y)>0){continue;}
+            double score=gain+(start-home.Distance(x,y))*0.25;
+            for(int j=g.heroStart;j<g.campStart;j++){
+                Fighter foe=g.units[j];if(foe.side==u.side || foe==threat || foe.life<=0){continue;}
+                if(foe.Distance(x,y)<foe.reach+20 && g.Spotted(u.side,foe)){score-=reach;}
+            }
+            if(score>best){best=score;bx=this.landing.requestedX;by=this.landing.requestedY;}
+        }
+        if(best<=0){return false;}
+        g.BotCast(u,2,bx,by,level);u.plan=4;return true;
+    }
+    public bool Reposition(Battle g,Fighter u,Fighter focus,Fighter threat,int level){
+        if(!u.Ready(2)){return false;}
+        double dx=u.x-threat.x;double dy=u.y-threat.y;
+        double gap=Math.Sqrt(dx*dx+dy*dy);
+        if(gap<1){dx=u.side==0?-1:1;dy=0;gap=1;}
+        double reach=g.rules.Range(u.style,2);
+        double best=Tactics.Rejected;double bx=0;double by=0;
+        for(int i=-3;i<=3;i++){
+            double c=Math.Cos(i*0.52);double s=Math.Sin(i*0.52);
+            double x=u.x+(dx*c-dy*s)*reach/gap;double y=u.y+(dx*s+dy*c)*reach/gap;
+            this.landing.Solve(g,u,2,x,y);
+            x=this.landing.x[0];y=this.landing.y[0];
+            if(u.Distance(x,y)<reach*0.6){continue;}
+            double score=this.Landing(g,u,focus,x,y);
+            if(score==Tactics.Rejected){continue;}
+            score+=c*10;
+            if(score>best){best=score;bx=this.landing.requestedX;by=this.landing.requestedY;}
+        }
+        if(best==Tactics.Rejected){return false;}
+        g.BotCast(u,2,bx,by,level);u.plan=12;return true;
+    }
+    // During reload trade a few steps of unused range for space. Stay close
+    // enough to shoot without a chase when the weapon becomes ready again.
+    double Spacing(Battle g,Fighter u,Fighter target,double x,double y){
+        double distance=target.Distance(x,y);
+        double score=-Math.Abs(distance-u.reach*0.83)*0.55;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter v=g.units[j];if(v==u || v.life<=0){continue;}
+            double d=v.Distance(x,y);
+            if(v.side==u.side){
+                if(!v.retreat && d<110){score-=(110-d)*(v.reach>=160?0.86:0.32);}
+            }else if(v.reach<160 && d<v.reach+22 && g.Spotted(u.side,v)){
+                score-=(v.reach+22-d)*1.43;
+            }
+        }
+        return score;
+    }
+    public bool Strafe(Battle g,Fighter u,Fighter target,double pace){
+        if(u.reach<160 || u.reload<=4 || u.cast>0 || u.swing>7 || u.retreat || g.TeamHeroes(u.side)<2){return false;}
+        double d=u.Distance(target.x,target.y);
+        if(d<1 || d>u.reach || this.Unsafe(g,u,u.x,u.y)){return false;}
+        // An uncoordinated bot continues its lane routine. On standard
+        // difficulty strafe only for an order or a nearby shared target.
+        if(!u.joining && (u.side==0 || g.difficulty<2)){
+            bool shared=false;
+            for(int j=g.heroStart;j<g.campStart;j++){
+                Fighter mate=g.units[j];
+                if(mate==u || mate.side!=u.side || mate.life==0 || mate.retreat || u.Distance(mate.x,mate.y)>128){continue;}
+                if((mate==g.me?g.focus:mate.intent)==target && mate.Distance(target.x,target.y)<=mate.reach+20){shared=true;break;}
+            }
+            if(!shared){return false;}
+        }
+        double span=Math.Min(23.0,(u.reload-4)*pace);
+        double best=this.Spacing(g,u,target,u.x,u.y)+0.9;
+        double bx=u.x;double by=u.y;double dx=(u.x-target.x)/d;double dy=(u.y-target.y)/d;
+        for(int i=-3;i<=3;i++){
+            double sn=Math.Sin(i*0.54);double cs=Math.Cos(i*0.54);
+            double x=u.x+(dx*cs-dy*sn)*span;double y=u.y+(dy*cs+dx*sn)*span;
+            if(target.Distance(x,y)>u.reach-3 || this.Unsafe(g,u,x,y) || !g.valley.Open(x,y)){continue;}
+            if(!g.valley.Clear(u.x,u.y,x,y) || this.Incoming(g,u,x,y)>0 || this.Incoming(g,u,(x+u.x)*0.5,(y+u.y)*0.5)>0){continue;}
+            double score=this.Spacing(g,u,target,x,y);
+            if(score>best){best=score;bx=x;by=y;}
+        }
+        if(bx==u.x && by==u.y){return false;}
+        u.goal=-1;u.Walk(bx,by,pace);u.Turn(target.x-u.x,target.y-u.y);return true;
+    }
+    // Hysteresis keeps a bot committed through short changes in distance.
+    public void Assess(Battle g,Fighter u,int level){
+        if(u.intent!=null && (u.intent.life<=0 || !g.Spotted(u.side,u.intent) || u.Distance(u.intent.x,u.intent.y)>390)){
+            u.intent=null;u.rethink=0;
+        }
+        if(u.rethink>g.tick){return;}
+        u.rethink=g.tick+(level==2?4:8);u.friends=0;u.threats=0;
+        Fighter best=null;double highest=-1000;double current=-10000;
+        for(int i=g.heroStart;i<g.campStart;i++){
+            Fighter v=g.units[i];if(v.life<=0){continue;}
+            double d=u.Distance(v.x,v.y);
+            if(v.side==u.side){if(d<295 && !v.retreat && v.life*4>=v.cap){u.friends++;}continue;}
+            if(d>365 || g.Concealed(u.side,v)){continue;}
+            if(d<285 && v.life*5>=v.cap){u.threats++;}
+            double score=145.0*(v.cap-v.life)/v.cap-d*0.47;
+            if(d<u.reach){score+=42;}
+            if(v==u.intent){score+=26;}
+            if(v.ward>12){score-=82;}
+            score-=v.barrier*0.38;
+            if(v.slow>12){score+=25;}
+            if(v.life+v.barrier<=u.damage*2 && v.ward==0){score+=100;}
+            if(u.style==3 && v.life*3<v.cap){score+=48;}
+            if(v.tideTime>0 && v.tideSource==u){score+=65;}
+            if(u.style==0 && u.window>0 && u.streakTarget==v){score+=36;}
+            // Backline threats deserve attention when the fight is otherwise
+            // even. Tanks remain useful targets after they become vulnerable.
+            if(v.style==6){score+=18;}
+            if(v.style==5 || v.style==0){score+=10;}
+            if(v.style==1 && v.life*3>v.cap){score-=12;}
+            if(this.Unsafe(g,u,v.x,v.y)){score-=75;}
+            // Peel for a wounded carry or follow an ally already attacking.
+            for(int j=g.heroStart;j<g.campStart;j++){
+                Fighter mate=g.units[j];if(mate==u || mate.life<=0 || mate.side!=u.side || mate.Distance(v.x,v.y)>mate.reach+90){continue;}
+                if(mate.intent==v || (mate==g.me && g.focus==v)){score+=31;}
+                if(mate.life*2<mate.cap && v.Distance(mate.x,mate.y)<v.reach+18){score+=u.style==1?64:21;}
+            }
+            if(v==u.intent){current=score;}
+            if(score>highest){highest=score;best=v;}
+        }
+        // A small score lead is not enough to abandon an existing target.
+        // This prevents visible target flicker when two heroes cross paths.
+        // A lethal or hidden target still exits through the checks above.
+        if(u.intent!=null && best!=null && best!=u.intent && current>-9990){
+            double margin=level==2?20.0:30.0;
+            if(highest<current+margin){best=u.intent;}
+        }
+        if(u.joining && g.priority!=null && g.priority.life>0 && g.Spotted(u.side,g.priority)){best=g.priority;}
+        u.intent=best;
+    }
+    // Hold a non-urgent self heal while closing into shock range. Keep the
+    // existing heal priority for an ally, a retreat or low health.
+    public bool Brace(Battle g,Fighter u,Fighter foe,Fighter patient,double distance){
+        if(patient!=null && (patient!=u || u.retreat || u.life*5<=u.cap*3)){return true;}
+        if(u.ward>20 || foe==null || u.life==u.cap){return patient!=null;}
+        int radius=g.rules.Range(u.style,1);
+        if(distance<=radius && (patient!=null || (foe.ward<10 && u.life*10<u.cap*9))){return true;}
+        for(int j=0;j<g.fx.Count;j++){
+            Ripple e=g.fx[j];
+            if(e.tag!=4 || e.side==u.side || e.time>12 || e.time>e.warningSpan || e.span-e.time<7){continue;}
+            if(u.Distance(e.x,e.y)<e.radius && g.Sees(u.side,e.x,e.y)){return true;}
+        }
+        return patient!=null && (distance>radius+g.rules.Range(u.style,2) || !u.Ready(2) || this.Unsafe(g,u,foe.x,foe.y));
+    }
+    public Fighter Patient(Battle g,Fighter u,int radius){
+        Fighter best=null;int most=0;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter v=g.units[j];if(v.life<=0 || v.side!=u.side || u.Distance(v.x,v.y)>radius){continue;}
+            int need=(v.cap-v.life)*100/v.cap;
+            if(v.slow>20 && u.style==6){need+=34;}
+            if(u.style!=6 && v.ward>20 && v.life*4>v.cap){continue;}
+            if(v.life<v.cap && this.ThreatOf(g,v)!=null){need+=10;if(v==u.rescue){need+=18;}}
+            if(need>most && need>=29){most=need;best=v;}
+        }
+        return best;
+    }
+    // Scratch space reused for the two teams. Only the building and its current
+    // visible target persist, never a position in the shrinking troop list.
+    int[] demand=new int[4];
+    int[] urgency=new int[4];
+    bool[] waveOnly=new bool[4];
+    Fighter[] posts=new Fighter[5];
+    int AlertRadius(Fighter fort,Fighter v){
+        // A forward scout can reveal the wave just beyond the tower's own sight.
+        if(fort.role==0 && v.role==2){return 585;}
+        // A distant wave on an adjacent lane is not marching on this tower.
+        return v.role>=3 && fort.lane==v.lane?680:490;
+    }
+    public bool ActivePost(Battle g,Fighter fort){
+        Fighter v=fort.intruder;
+        return fort.life>0 && v!=null && v.life>0 && fort.Distance(v.x,v.y)<this.AlertRadius(fort,v) && g.Spotted(fort.side,v);
+    }
+    void Inspect(Battle g,Fighter fort,int k){
+        this.demand[k]=0;this.urgency[k]=0;fort.intruder=null;
+        if(fort.life==0 || g.Locked(fort)){return;}
+        int enemies=0;int troops=0;int cover=0;double nearest=999;
+        for(int i=g.heroStart;i<g.units.Count;i++){
+            Fighter v=g.units[i];if(v.life<=0 || v.role==5){continue;}
+            double gap=fort.Distance(v.x,v.y);
+            if(gap>=this.AlertRadius(fort,v)){continue;}
+            if(v.side==fort.side){
+                if(v.role==2 && (v==g.me || v.rescue!=null) && !v.retreat && v.life*3>=v.cap && gap<355){cover++;}
+                continue;
+            }
+            if(!g.Spotted(fort.side,v)){continue;}
+            if(v.role==2){enemies++;}
+            else{troops+=v.IsCannon() || v.IsGuard()?2:1;}
+            // Favor targets already shooting the structure, then nearby heroes.
+            double score=gap-(gap<=v.reach?180:0)-(v.role==2?105:0);
+            if(v.IsCannon() && gap<=v.reach){score-=108;}
+            if(score<nearest){nearest=score;fort.intruder=v;}
+        }
+        if(enemies==0 && (troops==0 || (troops<2 && k!=0 && fort.life*3>fort.cap))){
+            fort.intruder=null;return;
+        }
+        this.waveOnly[k]=enemies==0;
+        int need=enemies>0?enemies:1;
+        if(k==0 && enemies>0){need++;}
+        else if(need>3){need=3;}
+        this.demand[k]=need-cover;
+        this.urgency[k]=(k==0?1000:0)+enemies*45+troops*12+(fort.cap-fort.life)*80/fort.cap;
+    }
+    // Spawn and capture are public. Select by allied readiness only, without
+    // inspecting health or attackers in an unseen camp.
+    public void Contest(Battle g,int side){
+        if(g.crownSpawn==0 || g.crownSide>=0 || g.tick%25!=0){return;}
+        Fighter boss=g.CampUnit(0);
+        int limit=g.TeamHeroes(side)>=4?2:1;
+        Fighter first=null;Fighter second=null;
+        double near=side==1 && g.difficulty==2?1650.0:1400.0;
+        double next=near;
+        bool called=side==0 && g.signal==0 && g.ping>0;
+        for(int i=0;i<g.TeamHeroes(side);i++){
+            Fighter u=g.Hero(side,i);
+            if(u==g.me){continue;}
+            if(called && g.Support(0)==u){limit--;continue;}
+            bool committed=u.hunt==0;
+            if(committed){u.hunt=-1;}
+            if(u.hunt>=0 || u.joining || u.post!=null || u.rescue!=null || u.marked>0 || u.retreat ||
+                u.life*100<u.cap*(committed?40:65)){continue;}
+            double distance=u.Distance(boss.x,boss.y)-(committed?240:0);
+            if(distance<near){second=first;next=near;first=u;near=distance;}
+            else if(distance<next){second=u;next=distance;}
+        }
+        if(first!=null && limit>=1){first.hunt=0;}
+        if(second!=null && limit>=2){second.hunt=0;}
+    }
+    // Shared destination only. Each bot still checks its own safety every step.
+    Fighter[] objective=new Fighter[2];
+    Fighter[] column=new Fighter[2];
+    const int EscortRange=1700;
+    bool CanEscort(Battle g,int side){
+        if(g.blueSize<3 || g.redSize<3){return false;}
+        if(g.crownTime>0){return g.crownSide==side;}
+        // Once the crown fight is over, either team may escort the final waves.
+        return g.tempo>0 && g.crownKill>0 && g.tick>=g.TideTime()-3000;
+    }
+    // Commit to a real wave while it is still crossing the river. A unit whose
+    // lane tower has fallen can also be marching on a different tower.
+    void ChooseWave(Battle g,int side,Fighter prior){
+        double best=0;
+        for(int k=0;k<4;k++){
+            Fighter fort=g.units[4*(1-side)+k];
+            if(fort.life<=0 || g.Locked(fort)){continue;}
+            Fighter front=null;double nearest=1600;
+            for(int j=g.troopStart;j<g.units.Count;j++){
+                Fighter v=g.units[j];if(v.side!=side || v.life<=0){continue;}
+                if(k!=0 && v.lane!=fort.lane && g.units[4*(1-side)+1+v.lane].life>0){continue;}
+                double gap=v.Distance(fort.x,fort.y);
+                if(gap<nearest){front=v;nearest=gap;}
+            }
+            if(front==null){continue;}
+            double score=(fort==prior?4:0)+8-nearest/200;
+            if(nearest<=fort.reach){score+=8;}
+            else if(nearest<600){score+=3;}
+            int ready=0;
+            for(int j=0;j<g.TeamHeroes(side);j++){
+                Fighter u=g.Hero(side,j);
+                if(u.life*3<u.cap || u.post!=null || u.retreat || u.joining || u.rescue!=null){continue;}
+                double gap=u.Distance(front.x,front.y);
+                if(gap>Tactics.EscortRange){continue;}
+                score+=5-gap/400;
+                if(u!=g.me){ready++;}
+            }
+            if(ready==0){continue;}
+            if(g.Sees(side,fort.x,fort.y)){score+=4*(fort.cap-fort.life)/fort.cap;}
+            if(score>best){best=score;this.objective[side]=fort;this.column[side]=front;}
+        }
+    }
+    public void Advance(Battle g,int side){
+        if(g.tick<g.SiegeTime() || g.tick%10!=0){return;}
+        Fighter prior=this.objective[side];this.objective[side]=null;
+        this.column[side]=null;
+        bool escort=this.CanEscort(g,side);
+        if(!escort && (g.blueSize<4 || g.redSize<4)){return;}
+        int lead=0;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter hero=g.units[j];if(hero.life>0){lead+=hero.side==side?1:-1;}
+        }
+        if(escort && lead>=0){this.ChooseWave(g,side,prior);return;}
+        if(lead<1){return;}
+        double best=0;
+        for(int i=0;i<4;i++){
+            Fighter fort=g.units[4*(1-side)+i];
+            if(fort.life<=0 || g.Locked(fort)){continue;}
+            // Retain the previous lane through small changes in wave position.
+            double score=fort==prior?3.0:0.0;
+            int nearby=0;int troops=0;
+            for(int j=g.heroStart;j<g.units.Count;j++){
+                Fighter v=g.units[j];if(v.side!=side || v.life<=0){continue;}
+                double gap=v.Distance(fort.x,fort.y);
+                if(v.role==2 && gap<1400 && !v.retreat && v.post==null && v.life*3>=v.cap){
+                    score+=6-gap/300;nearby++;
+                }
+                if(v.role>=3 && gap<750){score+=gap<=fort.reach?4:1;troops++;}
+            }
+            if(nearby==0 || troops==0){continue;}
+            if(g.Sees(side,fort.x,fort.y)){score+=4*(fort.cap-fort.life)/fort.cap;}
+            if(score>best){best=score;this.objective[side]=fort;}
+        }
+    }
+    public Fighter Push(Battle g,Fighter u){
+        Fighter fort=this.objective[u.side];
+        if(fort==null || fort.life<=0 || u.life*3<u.cap || u.retreat || u.marked>0 || u.post!=null || u.joining || u.rescue!=null || u.threats>u.friends){return null;}
+        if(u.side==0 && g.ping>0 && g.Support(0)==u){return null;}
+        double gap=u.Distance(fort.x,fort.y);
+        Fighter front=this.column[u.side];
+        if(front!=null){
+            if(!this.CanEscort(g,u.side) || front.life<=0 || u.Distance(front.x,front.y)>Tactics.EscortRange){return null;}
+            if(gap>fort.reach+16 && this.Unsafe(g,u,u.x,u.y)){return null;}
+        }else if(gap>1400){return null;}
+        if(fort.role==1 && (fort.lockOn==u || (gap<=fort.reach+16 && !this.WaveCover(g,fort)))){return null;}
+        return fort;
+    }
+    public Fighter Escort(Battle g,int side,Fighter fort){
+        Fighter front=this.column[side];
+        if(front==null || front.life<=0 || !this.CanEscort(g,side) || this.objective[side]!=fort){return null;}
+        if(front.Distance(fort.x,fort.y)<=fort.reach){return null;}
+        return front;
+    }
+    public Fighter Intercept(Battle g,Fighter u,Fighter front){
+        Fighter best=null;double near=285;
+        for(int j=g.troopStart;j<g.units.Count;j++){
+            Fighter v=g.units[j];if(v.side==u.side || v.life<=0){continue;}
+            double gap=v.Distance(front.x,front.y);
+            if(gap>=near || !g.Spotted(u.side,v) || this.Unsafe(g,u,v.x,v.y)){continue;}
+            near=gap;best=v;
+        }
+        return best;
+    }
+    public Fighter AllyPush(Battle g){
+        Fighter fort=this.objective[0];
+        if(fort==null || fort.life<=0){return null;}
+        Fighter front=this.column[0];
+        if(front!=null && (!this.CanEscort(g,0) || front.life<=0)){return null;}
+        for(int j=1;j<g.blueSize;j++){
+            Fighter mate=g.Hero(0,j);
+            if(mate.life>0 && mate.pushFort==fort){return fort;}
+        }
+        return null;
+    }
+    public Fighter AllyWave(Battle g,Fighter fort){
+        if(fort==null || fort.life<=0){return null;}
+        Fighter front=this.Escort(g,0,fort);
+        if(front==null){return null;}
+        for(int j=1;j<g.blueSize;j++){
+            Fighter mate=g.Hero(0,j);
+            if(mate.life>0 && mate.plan==16 && mate.pushFort==fort){return front;}
+        }
+        return null;
+    }
+    public void Defense(Battle g,int side){
+        int start=side*4;int count=g.TeamHeroes(side);
+        bool refresh=g.tick%25==0;
+        for(int k=0;k<4;k++){
+            Fighter fort=g.units[start+k];
+            if(fort.intruder!=null && !this.ActivePost(g,fort)){refresh=true;}
+        }
+        if(!refresh){return;}
+        for(int k=0;k<4;k++){this.Inspect(g,g.units[start+k],k);}
+        for(int j=0;j<count;j++){this.posts[j]=null;}
+        // Cover separate lanes before doubling up. A breached core takes priority.
+        for(int n=0;n<count;n++){
+            int slot=-1;int point=-1;double best=-10000;
+            for(int k=0;k<4;k++){
+                if(this.demand[k]<=0){continue;}
+                Fighter fort=g.units[start+k];
+                for(int j=0;j<count;j++){
+                    Fighter u=g.Hero(side,j);
+                    if(this.posts[j]!=null || u==g.me || u.retreat || u.life*3<u.cap || u.rescue!=null){continue;}
+                    double gap=u.Distance(fort.x,fort.y);
+                    bool own=k==u.lane+1;
+                    if(k!=0){
+                        if(u.joining || (u.hunt>=0 && side==0 && g.ping>0 && gap>490)){continue;}
+                        if(!own && gap>(side==1 && g.difficulty==2?1950:1350) && g.units[start+u.lane+1].life>0){continue;}
+                        if(this.waveOnly[k] && gap>1450 && fort.life*3>fort.cap){continue;}
+                        if(gap>490 && this.ThreatOf(g,u)!=null){continue;}
+                    }
+                    double score=this.urgency[k]-gap/10.0+u.life*30/u.cap;
+                    if(own){score+=22;}
+                    if(u.post==fort){score+=32;}
+                    if(u.hunt>=0){score-=40;}
+                    if(score>best){best=score;slot=j;point=k;}
+                }
+            }
+            if(slot<0){break;}
+            this.posts[slot]=g.units[start+point];
+            this.demand[point]--;this.urgency[point]-=275;
+        }
+        for(int j=0;j<count;j++){
+            Fighter u=g.Hero(side,j);Fighter next=this.posts[j];
+            if(next!=u.post){u.rotating=false;}
+            if(next!=null){u.hunt=-1;}
+            u.post=next;
+        }
+    }
+    // Select one pair before any hero moves or heals. Keep an existing assignment
+    // through a small heal or an attack windup, but release it on lost vision.
+    public void AssignRescue(Battle g,int side){
+        int count=g.TeamHeroes(side);if(count<2){return;}
+        Fighter helper=null;Fighter patient=null;Fighter attacker=null;double best=-1000;
+        for(int j=0;j<count;j++){
+            Fighter ally=g.Hero(side,j);
+            if(ally.life<=0 || ally.life*4>=ally.cap*3){continue;}
+            Fighter diver=this.ThreatOf(g,ally);
+            if(diver==null || this.Unsafe(g,ally,ally.x,ally.y) || this.Unsafe(g,ally,diver.x,diver.y)){continue;}
+            bool dive=ally.reach>=160 && diver.reach<160 && (ally.ward==0 || ally.life*3<=ally.cap);
+            bool urgent=dive || (ally.ward==0 && (ally.life+ally.barrier)*3<=ally.cap);
+            double need=100.0*(ally.cap-ally.life)/ally.cap;
+            if(ally.reach>=160){need+=12;}
+            if(ally.style==5 || ally.style==6){need+=8;}
+            if(diver.Distance(ally.x,ally.y)<=diver.reach){need+=10;}
+            for(int k=0;k<count;k++){
+                Fighter u=g.Hero(side,k);
+                if(u==ally || u==g.me || u.retreat || u.life*2<u.cap || u.post!=null || u.hunt>=0){continue;}
+                bool keeping=u.rescue==ally;
+                if(!keeping && (ally.life*5>ally.cap*3 || u.cast>6 || u.swing>8 || u.dash>0)){continue;}
+                double gap=u.Distance(ally.x,ally.y);
+                if(gap>960 || this.Unsafe(g,u,u.x,u.y)){continue;}
+                if(!keeping){
+                    // Only unengaged allies rotate from a different lane. A ranged carry
+                    // under pressure keeps fighting its own attacker.
+                    Fighter target=u.intent;
+                    Fighter nearby=this.ThreatOf(g,u);
+                    if((!urgent || gap>430) && (u.joining || target!=null || gap<=210 || nearby!=null)){continue;}
+                    if(u.reach>=160 && u.style!=6 && nearby!=null && target!=diver){continue;}
+                    if(u.reload<=1 && target!=null && target!=diver && target.life>0 && g.Spotted(side,target)
+                       && target.life+target.barrier<=u.damage && target.ward==0 && u.Distance(target.x,target.y)<=u.reach){continue;}
+                }
+                double score=need-gap/10.0;
+                if(keeping){score+=20;}
+                if(u.joining && g.priority!=diver){score-=12;}
+                if(u.Knows(1) && u.shieldCD<=1 && u.style!=3 && u.style!=5 && gap<=g.rules.Range(u.style,1)){score+=u.style==6?22:12;}
+                if(u.style==1 && gap<=280){score+=8;}
+                if(score>best){best=score;helper=u;patient=ally;attacker=diver;}
+            }
+        }
+        for(int k=0;k<count;k++){
+            Fighter u=g.Hero(side,k);
+            Fighter assigned=u==helper?patient:null;
+            if(u.rescue!=assigned){u.rescue=assigned;u.intent=null;u.rethink=0;}
+            if(u==helper && g.priority!=attacker){u.joining=false;}
+        }
+    }
+    // Pick the midpoint only if both predicted positions fit inside the burst.
+    public double aimX;
+    public double aimY;
+    public int Aim(Battle g,Fighter u,Fighter target,int slot,int level){
+        int lead=level==2?(slot==0?17:23):(level==1?7:0);
+        if(target.swing>7 || target.cast>=6){lead/=3;}
+        double x=target.x+target.vx*lead;double y=target.y+target.vy*lead;
+        this.aimX=x;this.aimY=y;
+        if(level==0 || target.role!=2 || (slot==0 && (u.style<2 || u.style==3 || u.style==4))){return 1;}
+        int radius=slot==0?78:(u.style==4?142:(u.style==2?110:80));
+        int count=1;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter v=g.units[j];if(v==target || v.side==u.side || v.life<=0 || !g.Spotted(u.side,v)){continue;}
+            double dx=v.x+lead*v.vx-x;double dy=v.y+lead*v.vy-y;
+            if(dx*dx+dy*dy>radius*radius*4){continue;}
+            // Preserve a lethal centre hit when splitting the shot would lose it.
+            if(slot==0 && u.style==5 && dx*dx+dy*dy>84*84 && target.life+target.barrier<=g.rules.Q(u)*5/4){continue;}
+            double cx=x+dx*0.5;double cy=y+dy*0.5;
+            if(u.Distance(cx,cy)>g.rules.Range(u.style,slot)){continue;}
+            if(count==1){this.aimX=cx;this.aimY=cy;count=2;}
+        }
+        return count;
+    }
+    // Select a short walkable escape vector. Avoid adjacent warnings and diving towers.
+    public bool Sidestep(Battle g,Fighter u,Ripple e,double pace,int level){
+        if(e.side==u.side || (e.tag!=4 && e.tag!=1)){return false;}
+        if(e.tag==4 && e.time>e.warningSpan){return false;}
+        if(e.side!=2 && !g.Sees(u.side,e.x,e.y)){return false;}
+        double dx=u.x-e.x;double dy=u.y-e.y;
+        int remaining=e.time;double radius=e.radius;
+        if(e.tag==1){
+            if(e.windup>0 || e.span-e.time<(level==2?1:3)){return false;}
+            double vx=e.tx-e.x;double vy=e.ty-e.y;double length=vx*vx+vy*vy;
+            if(length<1){return false;}
+            double t=(dx*vx+dy*vy)/length;
+            if(t>1.06 || t<1.0-e.time*1.0/e.span){return false;}
+            dx-=vx*t;dy-=vy*t;radius=33;remaining=(int)(t*e.span)-e.span+e.time;
+            if(dx*dx+dy*dy<1){dx=-vy/Math.Sqrt(length);dy=vx/Math.Sqrt(length);}
+        }else if(e.span-e.time<(level==2?7:(e.side==2?9:13)) || remaining>36){return false;}
+        double dist=Math.Sqrt(dx*dx+dy*dy);if(dist>radius+3){return false;}
+        if(dist<0.1){dx=u.side==0?-1:1;dy=0;dist=1;}
+        bool dash=level==2 && u.Ready(2) && dist+pace*remaining<radius+4 && remaining>=3;
+        // An unreachable rim must not consume every action until impact.
+        if(e.tag==4 && !dash && dist+pace*remaining<=radius){return false;}
+        if(e.tag==1 && !dash && remaining*pace+dist<30){return false;}
+        double length=dash?g.rules.Range(u.style,2):Math.Min(110.0,radius+18-dist);
+        double best=-9999;double bx=0;double by=0;
+        for(int j=-2;j<=2;j++){
+            double s=Math.Sin(j*0.62);double c=Math.Cos(j*0.62);
+            double x=(dx*c-dy*s)/dist;double y=(dy*c+dx*s)/dist;
+            double tx=u.x+length*x;double ty=u.y+length*y;
+            if(!g.valley.Open(tx,ty) || !g.valley.Open(u.x+length*x/2,u.y+length*y/2)){continue;}
+            double score=50*c-(this.Unsafe(g,u,tx,ty)?120:0);
+            for(int k=0;k<g.fx.Count;k++){
+                Ripple other=g.fx[k];
+                if(other==e || other.tag!=4 || other.side==u.side || other.time>40 || other.time>other.warningSpan){continue;}
+                double ox=tx-other.x;double oy=ty-other.y;
+                if(ox*ox+oy*oy<other.radius*other.radius && (other.side==2 || g.Sees(u.side,other.x,other.y))){score-=36;}
+            }
+            if(score>best){best=score;bx=x;by=y;}
+        }
+        if(best< -100){return false;}
+        if(dash){g.BotCast(u,2,u.x+bx*length,u.y+by*length,level);g.dodges++;}
+        else{g.valley.Travel(u,u.x+bx*length,u.y+by*length,pace);}
+        u.plan=3;return true;
+    }
+}

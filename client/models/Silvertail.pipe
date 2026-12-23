@@ -1,0 +1,7 @@
+# Flared clasp and loose strands on the animated head pivot.
+cylinder(5.5,7,16) | pitch(90) | move(0,0,-2) | rgb(51,80,141)
+rim(6,6,2,20,0.73,1.8,0.3) | pitch(90) | move(0,0,-4) | repeat(2,0,0,5) | rgb(254,206,110)
+sweep(23,13,0.9,0,1,-4,5,0,18,-21,13,0,-27,-30,0.27) | material(2) | rgb(153,183,225)
+sweep(22,11,0.8,2,2,-5,3.8,12,14,-20,7.8,6,-20,-31,0.21) | mirror(0) | material(2) | rgb(203,223,253)
+sweep(20,11,0.76,1,4,-5,3,4,20,-25,5.9,2,-23,-33,0.21) | mirror(0) | material(2) | rgb(227,241,255)
+sweep(18,8,0.65,2,4,-6,1,6,24,-25,2.4,4,-11,-32,0.12) | mirror(0) | material(2) | rgb(255,250,238)

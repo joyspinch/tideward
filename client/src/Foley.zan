@@ -1,0 +1,140 @@
+using System;
+using System.IO;
+using Zan.Desktop.Media;
+using Zan.Game.Foundation;
+
+// Decode embedded Vorbis once. The capture path decodes the same clips without playing them.
+public class Foley {
+    string[] names;
+    int[] next;
+    int[] last;
+    int[] lastGain;
+    CombatSound previous;
+    Zan.Desktop.Media.AudioEngine.AudioClip[] sources;
+    AudioClip[] clips;
+    AudioVoice[] voices;
+    int[] recent;
+    int clock;
+    int bytes;
+    int peak;
+    int sourceBytes;
+    int builds;
+    const int Budget=8388608;
+    string record;
+    void Center(float[] samples){
+        // Reflections in a take can favor one ear. Preserve their timing and
+        // the pair's combined power before positioning the source.
+        double l=0;double r=0;
+        for(int i=0;i<samples.Length;i+=2){
+            l+=samples[i]*samples[i];r+=samples[i+1]*samples[i+1];
+        }
+        if(l<=0 || r<=0){return;}
+        float left=(float)Math.Sqrt((l+r)/(2*l));float right=(float)Math.Sqrt((l+r)/(2*r));
+        for(int i=0;i<samples.Length;i+=2){samples[i]*=left;samples[i+1]*=right;}
+    }
+    // Keep decoded float samples for the 93 originals. Create voice handles
+    // only on demand, and never evict a clip while its tail is still playing.
+    void Reserve(int size){
+        while(this.bytes+size>Foley.Budget){
+            int victim=-1;
+            for(int i=0;i<this.clips.Length;i++){
+                if(this.clips[i]==null || (victim>=0 && this.recent[i]>=this.recent[victim])){continue;}
+                if(this.voices[i]!=null && this.voices[i].IsPlaying()){continue;}
+                victim=i;
+            }
+            if(victim<0){return;}
+            this.bytes-=this.sources[victim/3].FrameCount*8;
+            this.clips[victim].Close();this.clips[victim]=null;this.voices[victim]=null;
+        }
+    }
+    AudioClip Load(int index,bool exportSample){
+        this.clock++;this.recent[index]=this.clock;
+        if(this.clips[index]!=null){return this.clips[index];}
+        int id=index/3;int pan=index%3-1;
+        Zan.Desktop.Media.AudioEngine.AudioClip pcm=this.sources[id];
+        if(pcm==null){return null;}
+        int size=pcm.FrameCount*8;
+        this.Reserve(size);
+        if(pan!=0){
+            float[] samples=pcm.Samples;float[] stereo=new float[samples.Length];
+            float left=pan<0?1.18f:0.68f;float right=pan<0?0.68f:1.18f;
+            for(int i=0;i<samples.Length;i+=2){stereo[i]=samples[i]*left;stereo[i+1]=samples[i+1]*right;}
+            pcm=new Zan.Desktop.Media.AudioEngine.AudioClip(44100,2,stereo);
+        }
+        byte[] wav=pcm.ToWavBytes();
+        AudioClip clip=AudioClip.LoadWavFromMem(wav.ToStr(0,wav.Length),wav.Length);
+        this.clips[index]=clip;this.bytes+=size;this.peak=Math.Max(this.peak,this.bytes);this.builds++;
+        if(this.record!=""){
+            string name=this.names[id/3]+Convert.ToString(id%3)+(pan==0?"":(pan<0?"_l":"_r"));
+            if(!clip.IsValid() || clip.Channels()!=2 || clip.Frequency()!=44100){throw new Exception("Invalid embedded clip "+name);}
+            if(exportSample){File.WriteAllBytes(this.record+name+".wav",wav);}
+        }
+        return clip;
+    }
+    public Foley(string capture,bool available){
+        CombatSound bank=new CombatSound();this.names=bank.names;this.record=capture;
+        this.next=new int[this.names.Length];this.last=new int[this.names.Length];
+        this.lastGain=new int[this.names.Length];
+        this.sources=new Zan.Desktop.Media.AudioEngine.AudioClip[this.names.Length*3];
+        int count=this.names.Length*9;
+        this.clips=new AudioClip[count];this.voices=new AudioVoice[count];this.recent=new int[count];
+        if(!available && capture==""){return;}
+        for(int j=0;j<this.names.Length;j++){
+            for(int k=0;k<3;k++){
+                string family=this.names[j];string name=family+Convert.ToString(k);
+                byte[] data=File.ReadAllBytes("sfx/"+name+".ogg");
+                Zan.Desktop.Media.AudioEngine.AudioClip pcm=Zan.Desktop.Media.AudioEngine.AudioCodec.Decode(data);
+                this.Center(pcm.Samples);this.sources[j*3+k]=pcm;this.sourceBytes+=pcm.FrameCount*8;
+                if(capture==""){continue;}
+                int center=(j*3+k)*3+1;this.Load(center,true);
+                if(family=="step" || family=="pull" || family=="finish" || family=="fall" || family=="coin" || family=="danger"){continue;}
+                this.Load(center-1,true);this.Load(center+1,true);
+            }
+        }
+        if(capture!=""){this.Flush();this.builds=0;}
+    }
+    public void Play(CombatSound mix,int tick,int frame,AudioBus bus){
+        if(this.record=="" && bus.IsSfxMuted()){mix.Clear();return;}
+        if(this.previous!=mix){
+            this.previous=mix;
+            for(int j=0;j<this.names.Length;j++){this.last[j]=-100;}
+        }
+        for(int i=0;i<mix.gain.Length;i++){
+            if(mix.gain[i]==0){continue;}
+            for(int j=0;j<this.names.Length;j++){
+                if(this.names[j]==mix.key[i] && tick-this.last[j]<2 && mix.gain[i]<=this.lastGain[j]){mix.gain[i]=0;break;}
+            }
+        }
+        mix.Balance(tick);
+        for(int i=0;i<mix.gain.Length;i++){
+            if(mix.gain[i]==0){continue;}
+            for(int j=0;j<this.names.Length;j++){
+                if(this.names[j]!=mix.key[i]){continue;}
+                this.last[j]=tick;int take=this.next[j];this.next[j]=(take+1)%3;
+                int volume=mix.gain[i];this.lastGain[j]=volume;
+                int pan=mix.pan[i];int index=(j*3+take)*3+1;
+                AudioClip clip=this.Load(index+pan,false);
+                if(this.record!=""){
+                    File.AppendAllText(this.record+"events.txt",Convert.ToString(frame)+" "+this.names[j]+Convert.ToString(take)+" "+Convert.ToString(volume)+" "+Convert.ToString(pan)+"\n");
+                }else if(clip!=null && clip.IsValid()){
+                    AudioVoice voice=clip.Play(volume*0.01,0);
+                    if(voice.IsValid()){this.voices[index+pan]=voice;}
+                }
+                break;
+            }
+        }
+        mix.Clear();
+    }
+    void Flush(){
+        for(int i=0;i<this.clips.Length;i++){
+            if(this.clips[i]!=null){this.clips[i].Close();this.clips[i]=null;this.voices[i]=null;}
+        }
+        this.bytes=0;
+    }
+    public void Close(){
+        if(this.record!=""){
+            File.WriteAllText(this.record+"cache.txt",Convert.ToString(this.sourceBytes)+" "+Convert.ToString(this.peak)+" "+Convert.ToString(this.builds));
+        }
+        this.Flush();
+    }
+}

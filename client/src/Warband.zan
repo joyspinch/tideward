@@ -1,0 +1,857 @@
+using System;
+using Zan.Gui;
+using Zan.Drawing;
+using Zan.Drawing.Imaging;
+using Zan.Game.Graphics;
+using Zan.Game.Render3D;
+
+public class Warband {
+    int[] parts=new int[169];
+    int group;
+    int tint=-1;
+    Fighter echo=new Fighter(0,0,2,0,0,1,1,1,1,1);
+    Mat4 vp;
+    Canvas c;
+    bool ready;
+    string finish="assets/filigree.png";
+    string iris="assets/eyes.webp";
+    FaceRig faceRig=new FaceRig();
+    int[] expressions;
+    string[] embroidery=new string[2];
+    Cloak cloak=new Cloak();
+    int[] garments=new int[7];
+    bool casting;
+    Footing feet=new Footing();
+    int sole;
+    int planted;
+    Mat4[] floor=new Mat4[512];
+    int[] density=new int[512];
+    float[] unlit=new float[0];
+    float[] white=new float[]{1f,1f,1f};
+    public void Contacts(Canvas canvas,Mat4 view){
+        if(this.planted==0 || this.sole<=0){return;}
+        canvas.BeginFrame3D();canvas.SetCull3D(0);canvas.SetBlend3D(true,false);
+        canvas.SetLights3D(this.unlit,this.unlit,this.white);canvas.SetMaterial3D(0,1,0,0,0);
+        for(int j=0;j<this.planted;j++){
+            Mat4 m=this.floor[j];
+            canvas.DrawMesh3D(this.sole,Mat4.Mul(view,m),(this.density[j]<<24)|0x091523,"");
+        }
+        canvas.SetBlend3D(false,true);canvas.EndFrame3D();
+    }
+    string surfaces="assets/surfaces.png";
+    float[] sun=new float[]{-0.60f,0.80f,0.32f,0.38f,0.23f,-0.89f,0.28f,0.14f,0.94f};
+    float[] lights=new float[]{0.66f,0.58f,0.46f,0.17f,0.26f,0.39f,0.245f,0.199f,0.17f};
+    float[] ambient=new float[]{0.24f,0.26f,0.34f};
+    // Lobby preloading and first use share one slot table. Only the nine
+    // expression profiles need access to CPU geometry after upload.
+    int loadStep;
+    Mesh3D[] heads=new Mesh3D[9];
+    int Piece(Canvas canvas,int slot){
+        if(this.parts[slot]>0){return this.parts[slot];}
+        int team=0;bool guard=false;int part=0;
+        if(slot<80){team=slot/40;guard=slot%40>=20;part=slot%20;}
+        else if(slot<90){team=(slot-80)/5;part=20+(slot-80)%5;}
+        else if(slot<116){team=(slot-90)/13;part=25+(slot-90)%13;}
+        else if(slot<132){team=(slot-116)/8;part=38+(slot-116)%8;}
+        else if(slot<164){team=(slot-132)/16;part=46+(slot-132)%16;}
+        else{part=62+slot-164;}
+        Mesh3D mesh=new Forge(team,guard).Build(part);
+        int key=canvas.MeshUpload(mesh);if(key<=0){return 0;}
+        if(team==0 && !guard){
+            for(int i=0;i<9;i++){if(part==this.faceRig.Head(i)){this.heads[i]=mesh;break;}}
+        }
+        this.parts[slot]=key;return key;
+    }
+    // Both teams have identical bind poses. Slice the decoded atlas without
+    // recompressing it, so each side can upload its own half independently.
+    string Cloth(int side){
+        if(this.embroidery[side]!=null){return this.embroidery[side];}
+        string key=side==0?"mem:tide-cloth-blue":"mem:tide-cloth-red";
+        string file="assets/mantles.webp";
+        using(ImageBuffer atlas=ImageBuffer.FromImageKey(file)){
+            if(atlas.Width!=2048 || atlas.Height!=2048){return "";}
+            using(ImageBuffer half=atlas.Crop(0,side*1024,2048,1024)){
+                if(!half.RegisterAsImageKey(key)){return "";}
+            }
+        }
+        this.embroidery[side]=key;
+        if(this.embroidery[1-side]!=null){ImageCodec.Evict(file);}
+        return key;
+    }
+    void Garment(Canvas canvas,int style){
+        if(this.garments[style]==0){this.garments[style]=canvas.MeshUploadSkinned(this.cloak.Build(style));}
+    }
+    bool Expressions(Canvas canvas,int i){
+        int start=i*this.faceRig.poses;
+        if(this.expressions[start+this.faceRig.poses-1]>0){return true;}
+        // A red hero can appear before its blue counterpart. Fit both to the
+        // same canonical head, then release it once all poses are cached.
+        int head=this.faceRig.Head(i);
+        int slot=head<20?head:(head<38?90+head-25:116+head-38);
+        if(this.Piece(canvas,slot)<=0){return false;}
+        this.faceRig.Fit(i,this.heads[i]);
+        for(int p=0;p<this.faceRig.poses;p++){
+            if(this.expressions[start+p]>0){continue;}
+            int key=canvas.MeshUpload(this.faceRig.Build(p));if(key<=0){return false;}
+            this.expressions[start+p]=key;
+        }
+        this.heads[i]=null;return true;
+    }
+    // A false result indicates a failed mesh upload. Loaded() reports completion.
+    public bool Warm(Canvas canvas){
+        if(this.ready){return true;}
+        int n=this.loadStep;
+        if(n==0){
+            this.expressions=new int[9*this.faceRig.poses];
+        }else if(n<=26){
+            int first=(n-1)*5;int count=5;
+            if(n>=17){
+                int team=(n-17)/5;int group=(n-17)%5;
+                if(group==0){first=132+team*16;count=16;}
+                if(group==1){first=116+team*8;count=8;}
+                if(group==2){first=90+team*13;count=7;}
+                if(group==3){first=97+team*13;count=6;}
+                if(group==4){first=80+team*5;}
+            }
+            if(!this.Range(canvas,first,count)){return false;}
+        }else if(n<=28){
+            this.WarmMaterial(canvas,this.Cloth(n-27));
+        }else if(n==29){
+            for(int i=0;i<7;i++){this.Garment(canvas,i);}
+        }else if(n==30){
+            if(!this.Range(canvas,164,5)){return false;}
+            this.WarmMaterial(canvas,this.iris);
+        }else if(n<=39){
+            if(!this.Expressions(canvas,n-31)){return false;}
+        }else{
+            if(this.sole<=0){this.sole=canvas.MeshUpload(this.feet.Sole());}
+            this.ready=true;
+        }
+        this.loadStep++;return true;
+    }
+    public bool Loaded(){return this.ready;}
+    public void WarmFinish(Canvas canvas){this.WarmMaterial(canvas,this.finish);}
+    void WarmMaterial(Canvas canvas,string texture){
+        if(this.parts[0]<=0 || texture==""){return;}
+        canvas.BeginFrame3D();canvas.DrawMesh3D(this.parts[0],Mat4.Translate(10000,0,0),-1,texture);canvas.EndFrame3D();
+    }
+    bool Prepare(Canvas canvas){
+        this.c=canvas;
+        if(this.loadStep==0 && !this.Warm(canvas)){return false;}
+        if(this.sole<=0){this.sole=canvas.MeshUpload(this.feet.Sole());}
+        return true;
+    }
+    // Buffer creation inside a shadow pass can disturb the bound target.
+    // Resolve all variants of a visible unit (including its broken/KO pose)
+    // before ShadowBegin. The same keys are used by the gallery and lobby.
+    bool[] prepared=new bool[47];
+    bool Range(Canvas canvas,int slot,int count){
+        for(int i=0;i<count;i++){if(this.Piece(canvas,slot+i)<=0){return false;}}
+        return true;
+    }
+    public bool Prime(Canvas canvas,Fighter u){
+        if(this.ready){return true;}
+        if(this.loadStep==0 && !this.Warm(canvas)){return false;}
+        int side=u.side;int role=u.role;int style=u.style;
+        int kind=role==2?u.heroId:(u.IsGuard()?20:(u.IsCannon()?21:15+role));
+        int index=role==5?(u.crowned?46:44+style):side*22+kind;
+        if(this.prepared[index]){return true;}
+        int body=side*40;int modules=132+side*16;
+        if(role==5){
+            if(!this.Range(canvas,u.crowned?164:80+style*5,5)){return false;}
+        }else if(role<=1){
+            if(!this.Range(canvas,body+12,3) || !this.Range(canvas,modules,6)){return false;}
+        }else if(role==2){
+            bool heavy=style==1 || style==4;
+            if(!this.Range(canvas,body+(heavy?20:0),12)){return false;}
+            if(style==2 && !this.Range(canvas,body+14,6)){return false;}
+            if(style>=3 && !this.Range(canvas,90+side*13,13)){return false;}
+            if(u.heroId>=7 && this.Piece(canvas,116+side*8+u.heroId-7)<=0){return false;}
+            int face=this.faceRig.Profile(u.heroId);
+            if(face>=0 && !this.Expressions(canvas,face)){return false;}
+            this.Cloth(side);this.Garment(canvas,style);
+        }else{
+            if(!u.IsCannon() && !this.Range(canvas,body+(role==3?20:0),10)){return false;}
+            if(!this.Range(canvas,modules+6,10)){return false;}
+        }
+        this.prepared[index]=true;return true;
+    }
+    // Project along the sun onto the XZ plane. Mapping depth directly from
+    // height gives the same precision across the whole playable area.
+    const int ShadowSize=2048;
+    public Mat4 SunView(Camera cam){
+        double halfX=857/cam.zoom+32;double halfZ=617/cam.zoom+32;
+        double pitchX=halfX*2/Warband.ShadowSize;double pitchZ=halfZ*2/Warband.ShadowSize;
+        double x=Math.Floor(cam.x/pitchX+0.5)*pitchX;
+        double z=Math.Floor(cam.y/pitchZ+0.5)*pitchZ;
+        Mat4 m=Mat4.Identity();
+        m.M0=(float)(1/halfX);m.M1=-this.sun[0]/this.sun[1]*m.M0;m.M3=(float)(-x/halfX);
+        m.M6=(float)(-1/halfZ);m.M5=-this.sun[2]/this.sun[1]*m.M6;m.M7=(float)(z/halfZ);
+        m.M9=-0.005f;m.M10=0;m.M11=0.75f;
+        return m;
+    }
+    public bool Shadows(Canvas canvas,Camera cam,Battle g,int[] order,int count,double blend,Banks banks,Pines trees){
+        canvas.ShadowClear();
+        if(!this.Prepare(canvas) || canvas.ShadowBegin(Warband.ShadowSize,this.SunView(cam))<=0){return false;}
+        this.planted=0;this.casting=true;this.inBattle=true;
+        for(int j=0;j<count;j++){
+            Fighter u=g.units[order[j]];
+            double alpha=u.Blend(blend);double tick=g.tick-1+alpha;
+            if(u.role==1){this.Beacon(u,tick,u.side==0 || g.Sees(0,u.x,u.y));}
+            else{this.Render(u,tick,alpha,u.DrawX(alpha),u.DrawY(alpha));}
+        }
+        banks.Draw(canvas,cam,Mat4.Identity(),true);trees.Shadows(canvas);
+        this.casting=false;
+        return canvas.ShadowEnd()>0;
+    }
+    void Surface(){
+        this.c.SetPbrMaps3D(this.surfaces,0.86f);this.c.SetMaterial3D(0.82f,1,0,0,0);
+    }
+    public bool Begin(Canvas canvas,Mat4 projection,Camera cam,bool portrait){
+        this.vp=projection;this.inBattle=!portrait;
+        if(!this.Prepare(canvas)){return false;}
+        canvas.BeginFrame3D();canvas.SetCull3D(0);
+        canvas.SetHemisphereAmbient3D(true,0.37f,0.43f,0.52f,0.27f,0.21f,0.195f);
+        canvas.SetLights3D(this.sun,this.lights,this.ambient);
+        canvas.SetCamera3D((float)cam.x,(float)((portrait?602.58:1462.5)/cam.zoom),(float)(cam.y+(portrait?1854.56:1289.8)/cam.zoom));
+        this.Surface();canvas.SetRimLight3D(0.085f,0.095f,0.12f,3.5f);
+        return true;
+    }
+    public void End(){
+        this.c.SetPbrMaps3D("",1);this.c.SetHemisphereAmbient3D(false,0,0,0,0,0,0);
+        this.c.SetRimLight3D(0,0,0,1);this.c.EndFrame3D();this.c.ShadowClear();
+    }
+    public void KeyLight(bool enabled){
+        if(enabled){this.c.SetRimLight3D(0.21f,0.53f,0.52f,2.4f);}
+        else{this.c.SetRimLight3D(0.085f,0.095f,0.12f,3.5f);}
+    }
+    Mat4 T(double x,double y,double z){return Mat4.Translate((float)x,(float)y,(float)z);}
+    Mat4 X(double angle){return Mat4.RotateAxis(1,0,0,(float)angle);}
+    Mat4 Y(double angle){return Mat4.RotateAxis(0,1,0,(float)angle);}
+    Mat4 Z(double angle){return Mat4.RotateAxis(0,0,1,(float)angle);}
+    void Part(int id,Mat4 m){
+        int key=this.parts[this.group+id];if(key<=0){return;}
+        if(this.casting){this.c.ShadowDraw(key,m);return;}
+        this.c.DrawMesh3DEx(key,Mat4.Mul(this.vp,m),m,this.tint,this.finish);}
+    void Module(int id,Mat4 m){this.Part(132+this.group/40*16+id-46-this.group,m);}
+    void Carriage(Fighter u,Mat4 root,double tick,double stride,double drop){
+        double age=Math.Max(0.0,tick-u.firedAt);
+        double kick=age<13?Math.Sin(3.141593*Math.Sqrt(age/13)):0;
+        double load=FallPose.Ease((20.0-u.swing)/13);
+        if(u.swing<=7){load=Math.Max(0.0,1-age/15);}
+        double bounce=Math.Sin(drop*3.141593);
+        Mat4 frame=root.Mul(this.T(0,-6*drop+6*bounce,0)).Mul(this.Z(0.39*drop))
+            .Mul(this.X(-0.085*kick+0.16*drop));
+        this.Module(56,frame);
+        for(int s=-1;s<=1;s+=2){
+            for(int j=-1;j<=1;j+=2){
+                double off=s==j?1:0.35;
+                Mat4 wheel=root.Mul(this.T(s*(18+drop*18*off),12-4*drop+off*15*bounce,j*(13+drop*16)))
+                    .Mul(this.Z(-s*(1.570796+1.26*drop*off))).Mul(this.Y(s*(stride/12+drop*5*off)));
+                this.Module(57,wheel);
+            }
+        }
+        Mat4 barrel=frame.Mul(this.T(0,34+2*load-9*drop,-3-8*kick))
+            .Mul(this.Y(0.74*drop)).Mul(this.X(1.38-0.23*load-0.16*kick+0.61*drop));
+        this.Module(58,barrel);
+        if(this.wand!=null){
+            this.wand.x=barrel.M1*34+barrel.M3;this.wand.h=barrel.M5*34+barrel.M7;
+            this.wand.z=barrel.M9*34+barrel.M11;this.wand.ready=true;
+        }
+    }
+    // Hinge the piers outwards. Keep the broken masonry at a fixed height
+    // after the fall so the same ruins are visible on replay and on return.
+    public void Beacon(Fighter tower,double tick,bool known){
+        this.group=tower.side*40;
+        Mat4 basePose=this.T(tower.x,0,tower.y);
+        bool dead=tower.life<=0;
+        double age=dead?Math.Max(0.0,tick-tower.brokenAt):0;
+        double damage=known || dead?1.0-tower.life*1.0/tower.cap:0;
+        double hit=known?Math.Max(0.0,1-Math.Max(0.0,tick-tower.struckAt)/9.0):0;
+        double pulse=known?Math.Max(0.0,1-Math.Max(0.0,tick-tower.firedAt)/13.0):0;
+        int rings=known && !dead?tower.heat:0;
+        double charge=rings>0?FallPose.Ease(1.0-tower.reload*1.0/tower.period):0.0;
+        double fall=Math.Min(1.0,Math.Max(0.0,(age-7)/23));
+        double drop=fall*fall;
+        // The front rank comes to rest 45-48 units from the centre.
+        Mat4 post=basePose.Mul(this.T(0,13,0)).Mul(Mat4.Scale(0.65f,1.11f,0.65f));
+        this.Part(13,basePose.Mul(Mat4.Scale(0.69f,0.56f,0.69f)));
+        if(age<30){
+            double rock=hit*hit*0.035*Math.Sin(hit*6.28);
+            Mat4 drum=post.Mul(this.Y(tower.strikeAngle)).Mul(this.X(-rock)).Mul(this.Y(-tower.strikeAngle));
+            this.Module(46,drum.Mul(Mat4.Scale(1,(float)(1-0.98*drop),1)));
+            double kick=Math.Sin(pulse*3.14159);
+            Mat4 deck=drum.Mul(this.T(0,85-100*drop-4*kick+Math.Sin(fall*3.14159)*7,0))
+                .Mul(this.Z(0.32*drop)).Mul(this.Y(tick*0.004+0.83*drop))
+                .Mul(Mat4.Scale(1.29f,(float)(0.9-0.87*FallPose.Ease((age-21)/9.0)),1.29f));
+            this.Module(48,deck);
+            for(int i=0;i<4;i++){
+                double angle=i*1.5707963+0.7854;
+                double broken=damage>0.72 && i==2?0.49:1.0;
+                Mat4 fin=deck.Mul(this.Y(angle)).Mul(this.T(0,10,39))
+                    .Mul(this.X(0.14*kick+fall*(1.25+i*0.12)+charge*0.17)).Mul(Mat4.Scale(1,(float)broken,1));
+                this.Module(49,fin);
+            }
+        }
+        for(int i=0;i<8;i++){
+            double a=i*0.785398+0.392699;
+            double lean=FallPose.Ease((age-6-i%3*3)/26.0);
+            double broken=damage>0.67 && i%3==0?0.72:(damage>0.4 && i==3?0.85:1.0);
+            double length=broken*(1-lean)+lean*(0.24+0.14*(i%3));
+            Mat4 wall=post.Mul(this.Y(a)).Mul(this.T(0,-9*lean,40+4*lean))
+                .Mul(this.X(1.73*lean)).Mul(this.Z(lean*Math.Sin(i*13)*0.27)).Mul(Mat4.Scale(1,(float)length,1));
+            this.tint=lean>0.65?0xFF948B80:-1;
+            this.Module(47,wall);
+        }
+        this.tint=-1;
+        if(!dead){
+            float scale=(float)(0.84+0.14*pulse);
+            Mat4 crystal=basePose.Mul(this.T(0,known?tower.CrystalHeight(tick):177+5*Math.Sin(tick*0.053),0)).Mul(this.Y(tick*0.021)).Mul(Mat4.Scale(scale,scale,scale));
+            float glow=(float)(0.12*charge*rings);
+            if(!this.casting){this.c.SetPbrMaps3D("",1);this.c.SetMaterial3D(0.24f,0.32f,(float)(tower.side==1?0.19+0.64*pulse:0.0)+glow,0.08f+glow*0.52f,(float)(tower.side==0?0.26+0.68*pulse:0.01));}
+            this.Part(14,crystal);
+            // Keep each facet on its own orbit as additional ones ignite.
+            for(int i=0;i<rings;i++){
+                double angle=tick*0.056+i*2.094395;
+                double h=tower.CrystalHeight(tick)+9*Math.Sin(angle)+5*charge;
+                Mat4 spark=basePose.Mul(this.Y(angle)).Mul(this.T(0,h,37-6*charge+5*pulse))
+                    .Mul(this.Z(0.32)).Mul(this.Y(tick*0.12)).Mul(Mat4.Scale(0.73f,1.17f,0.73f));
+                this.Module(50,spark);
+            }
+            if(!this.casting){this.Surface();}
+        }else{
+            for(int i=0;i<15;i++){
+                bool glass=i<7;
+                double t=tower.DebrisTime(age,i);
+                if(glass && t>=1){continue;}
+                if(!glass && t==0){continue;}
+                double theta=tower.DebrisAngle(t,i);
+                double r=tower.DebrisRadius(t,i);
+                double h=(glass?177:96)*(1-t*t)+(glass?125:74)*t*(1-t)+t*t*(r<42?18:6);
+                if(!glass && t>=1){
+                    double bounce=(age-(9+i%5+23+i%4*3))/8;
+                    if(bounce<1){h+=23*bounce*(1-bounce);}
+                }
+                Mat4 chunk=basePose.Mul(this.Y(theta)).Mul(this.T(0,h,r)).Mul(this.Z(i+t*7.2)).Mul(this.X(i+t*4));
+                float size=(float)(glass?1.36*(1-t*t):0.65+0.21*(i%4));
+                this.Module(glass?50:51,chunk.Mul(Mat4.Scale(size,size,size)));
+            }
+            if(age>21){
+                double rise=FallPose.Ease((age-21)/10);
+                for(int i=0;i<10;i++){
+                    bool shard=i>7;
+                    double r=i==0?0:(shard?12:22);
+                    double h=(i==0?20:(shard?25:14+i%4))*rise;
+                    Mat4 rubble=basePose.Mul(this.Y(i*2.4)).Mul(this.T(0,h,r)).Mul(this.X((i%3-1)*0.62+0.23));
+                    this.tint=shard?0xFFB4A090:(i%2==0?0xFF7C7E8A:0xFFAFA497);
+                    this.Module(shard?50:51,rubble.Mul(Mat4.Scale(1.18f,0.8f,1.31f)));
+                }
+                this.tint=-1;
+            }
+        }
+    }
+    void Regalia(int id,Mat4 m){
+        int body=this.group;this.group=90+body/40*13;this.Part(id,m);this.group=body;
+    }
+    void StringHalf(Mat4 bow,int side,double pull){
+        double span=50*side;double dz=4-pull;
+        double length=Math.Sqrt(span*span+dz*dz);
+        this.Part(11,bow.Mul(this.T(0,50*side,-4)).Mul(this.X(Math.Atan2(dz,-span))).Mul(Mat4.Scale(1,(float)length,1)));
+    }
+    void Leg(Mat4 root,int side,double phase,double running,double hip,double along,double across,double shift,double surge){
+        // Heel contact occupies half a stride. Two equal bones solve the knee
+        // forward from the moving ankle, keeping the planted sole at ground level.
+        double t=phase+(side<0?3.14159265:0);
+        // Match the backward speed of the planted foot to actual displacement.
+        double half=t/3.14159265;
+        half-=Math.Floor(half*0.5)*2;
+        double swing=half-1;
+        double travel=half<1?1-2*half:-1+2*swing*swing*(3-2*swing);
+        double forward=travel*running*19*along+side*(1-running)*5-surge;
+        // Shorten the inside step to keep the boots from crossing when strafing.
+        double offset=travel*running*across*15;
+        if(offset*side< -2){offset=-side*2;}
+        offset-=shift;
+        double rise=-Math.Sin(t);if(rise<0){rise=0;}
+        double lift=rise*running*16;
+        double down=hip-6-lift;
+        double roll=Math.Atan2(offset,down);down=Math.Sqrt(down*down+offset*offset);
+        double len=Math.Sqrt(down*down+forward*forward);if(len>49.98){len=49.98;}
+        double bend=Math.Acos(len/50);double angle=-Math.Atan2(forward,down);
+        Mat4 baseJoint=root.Mul(this.T(side*8+shift,hip,surge)).Mul(this.Z(roll));
+        Mat4 upper=baseJoint.Mul(this.X(angle-bend));
+        Mat4 lower=upper.Mul(this.T(0,-25,0)).Mul(this.X(2*bend));
+        this.Part(3,upper);this.Part(4,lower);
+        Mat4 boot=lower.Mul(this.T(0,-25,0)).Mul(this.X(-angle-bend+rise*running*0.49*along)).Mul(this.Z(-roll)).Mul(this.Y(side*0.14+across*running*0.25));
+        this.Part(5,boot);
+        if(this.casting && this.planted<this.floor.Length){
+            int ink=this.feet.Ink(boot);
+            if(ink>=16){
+                this.floor[this.planted]=this.feet.Floor(boot);this.density[this.planted]=ink;this.planted++;
+            }
+        }
+    }
+    // Aim a local -Y bone at a joint in chest space.
+    Mat4 Segment(Mat4 parent,double x,double y,double z,double dx,double dy,double dz){
+        double axis=Math.Sqrt(dx*dx+dz*dz);
+        return parent.Mul(this.T(x,y,z)).Mul(this.Y(Math.Atan2(dx,dz))).Mul(this.X(-Math.Atan2(axis,-dy)));
+    }
+    void BowArm(Mat4 chest,int side,double x,double y,double z){
+        double sx=17*side;double dx=x-sx;double dy=y-30;double dz=z;
+        double d=Math.Sqrt(dx*dx+dy*dy+dz*dz);
+        double along=(d*d-39)/(2*d);double bend=Math.Sqrt(Math.Max(0.0,361-along*along));
+        dx/=d;dy/=d;dz/=d;
+        // Pole vector keeps the drawing elbow behind the wrist.
+        double ax=side*0.76;double ay=side>0?-0.16:-1.0;double az=side>0?-1.0:-0.15;
+        double dot=dx*ax+dy*ay+dz*az;ax-=dx*dot;ay-=dy*dot;az-=dz*dot;
+        double k=bend/Math.Sqrt(ax*ax+ay*ay+az*az);
+        double ex=sx+dx*along+ax*k;double ey=30+dy*along+ay*k;double ez=dz*along+az*k;
+        this.Part(6,this.Segment(chest,sx,30,0,ex-sx,ey-30,ez));
+        this.Part(7,this.Segment(chest,ex,ey,ez,x-ex,y-ey,z-ez));
+    }
+    EchoPose poseSample;
+    WeaponPoint wand;
+    EchoPose ghostPose;
+    bool inBattle;
+    void TrackWeapon(Mat4 m,int side,double x,double y,double baseY){
+        if(this.casting || this.poseSample==null){return;}
+        WeaponPoint p=side<0?this.poseSample.left:this.poseSample.right;
+        p.x=m.M0*x+m.M1*y+m.M3;p.h=m.M4*x+m.M5*y+m.M7;p.z=m.M8*x+m.M9*y+m.M11;
+        p.baseX=m.M1*baseY+m.M3;p.baseH=m.M5*baseY+m.M7;p.baseZ=m.M9*baseY+m.M11;
+        p.ready=true;
+    }
+    ShotPose shot=new ShotPose();
+    void Archery(Mat4 torso,double run,double phase){
+        double ready=this.shot.ready;double tension=this.shot.tension;
+        double x=-23+15*ready;double y=14+19*ready+Math.Sin(phase)*run*3;double z=24+12*ready;
+        double pull=11+20*tension-3.4*this.shot.spring;
+        this.BowArm(torso,-1,x,y,z);
+        double release=this.shot.release;
+        double wrist=FallPose.Ease(ready*1.8);
+        // After release the drawing fingers slide past the cheek instead of
+        // following the returning string back towards the bow.
+        this.BowArm(torso,1,12*(1-wrist)+x*wrist+10*release,5*(1-wrist)+y*wrist-3*release,
+            18*(1-wrist)+(z-11-20*ready-6*release)*wrist);
+        Mat4 bow=torso.Mul(this.T(x,y,z)).Mul(this.Z(0.96-ready*0.68+0.11*release));
+        this.TrackWeapon(bow,-1,0,0,0);
+        this.Part(8,bow);this.StringHalf(bow,1,pull);this.StringHalf(bow,-1,pull);
+        if(tension>0.10 && this.shot.recoil==0){this.Part(11,bow.Mul(this.T(0,0,-pull)).Mul(this.X(1.570796)).Mul(Mat4.Scale(1.8f,53,1.8f)));}
+    }
+    void Gun(Mat4 torso,double run,double phase){
+        double aim=this.shot.ready;double recoil=this.shot.recoil;
+        double pitch=1.79-0.22*aim-0.29*recoil+0.046*this.shot.spring;
+        double y=17+aim*10+run*2*Math.Sin(phase)+1.6*recoil;double z=16-recoil*7.5;
+        Mat4 gun=torso.Mul(this.T(4,y,z)).Mul(this.X(pitch));
+        this.BowArm(torso,1,4,y-12,z);
+        this.BowArm(torso,-1,-5,y-7+Math.Cos(pitch)*17,z+Math.Sin(pitch)*17);
+        this.TrackWeapon(gun,-1,0,45,0);
+        this.Regalia(7,gun);
+    }
+    CutPose stroke=new CutPose();
+    Fighter cutter;
+    // Rotate about the grip in blade space. Neither the handle nor the
+    // skeleton scales with target distance, including during backsteps.
+    Mat4 AlignEdge(Mat4 blade,double x,double y){
+        if(this.cutter==null || this.stroke.aim<=0 || !this.inBattle){return blade;}
+        double dx=this.cutter.edgeX-blade.M3;double dy=this.cutter.edgeH-blade.M7;double dz=this.cutter.edgeY-blade.M11;
+        double a=blade.M0*dx+blade.M4*dy+blade.M8*dz;
+        double b=blade.M1*dx+blade.M5*dy+blade.M9*dz;
+        double c=blade.M2*dx+blade.M6*dy+blade.M10*dz;
+        double ax=y*c;double ay=-x*c;double az=x*b-y*a;
+        double normal=Math.Sqrt(ax*ax+ay*ay+az*az);
+        if(normal<0.01){return blade;}
+        double angle=Math.Min(1.45,Math.Atan2(normal,x*a+y*b))*this.stroke.aim;
+        return blade.Mul(Mat4.RotateAxis((float)ax,(float)ay,(float)az,(float)angle));
+    }
+    void Arm(Mat4 torso,bool heavy,bool mage,int style,int side,double phase,double run,double draw,double hit,double recover,FallPose fall,double t){
+        double pendulum=Math.Cos(phase)*run*side*0.76;
+        double shoulder=pendulum-0.36;double elbow=-0.79;
+        double roll=side*0.23;double swivel=0;
+        if(heavy && side<0){
+            shoulder=pendulum*0.47-0.44-1.66*draw-1.23*hit+0.16*recover;
+            elbow=-0.8-0.45*draw+0.4*hit;swivel=-0.55*draw+0.82*hit;roll=-0.29-0.5*draw;
+        }else if(heavy){shoulder=-0.80+pendulum*0.22;elbow=-0.95;roll=0.11;}
+        else if(side==1){shoulder=-0.90-0.42*draw-0.47*hit+pendulum*0.36;elbow=-0.52+0.32*draw;roll=0.12;swivel=-0.44*draw+0.12*(1-draw);}
+        else {shoulder=pendulum*(1-draw)-0.46+1.30*draw;elbow=-0.97-1.62*draw;roll=-0.28-0.8*draw;swivel=0.3*draw;}
+        if(mage && side<0){
+            shoulder=-0.59-draw*1.1-hit*0.68+pendulum*0.23;elbow=-1.18+hit*0.8;roll=-0.41;swivel=-draw*0.32;
+        }
+        if(style<0 && !heavy && side<0){
+            shoulder=-0.54+pendulum*0.23-0.79*draw-0.88*hit+0.31*recover;
+            elbow=-1.08-0.58*draw+0.75*hit;roll=-0.39-0.24*draw;swivel=-0.22*draw+0.33*hit;
+        }
+        if(style==3){
+            shoulder=-0.73+pendulum*0.6-0.8*draw-0.64*hit;
+            roll=side*(0.49+0.68*draw-0.33*hit);elbow=-0.65+0.44*hit;
+            swivel=side*(0.21+0.65*draw-0.87*hit);
+        }
+        if(style==4 && side<0){
+            shoulder=-0.66-0.58*hit+0.32*draw+0.19*pendulum;
+            elbow=-1.1-0.62*draw+0.7*hit;roll=-0.29;swivel=-0.15+0.26*hit;
+        }
+        if(this.cutter!=null){
+            double sign=this.cutter.form==0?1.0:-1.0;
+            if(style==3){
+                // Alternate the cutting hand. The other blade stays outside
+                // the face, guarding the ribs instead of mirroring the cut.
+                if(side==sign){
+                    shoulder+=0.67*hit+0.51*draw;elbow-=0.54*hit;
+                    swivel=side*(0.21+0.38*draw+0.14*hit);roll+=side*0.26*hit;
+                }else{
+                    swivel=side*(0.21+0.79*draw-0.28*hit-0.76*recover);
+                    shoulder-=0.31*draw;roll+=side*0.48*recover;
+                }
+            }else if(side<0){
+                if(style==4){
+                    shoulder-=0.19*hit;roll+=0.23*hit;
+                    swivel+=sign*(0.37*draw-0.19*recover);elbow-=0.26*recover;
+                }else{
+                    shoulder+=(sign<0?1.01:0.0)*draw+0.32*recover;
+                    swivel+=0.86*sign*recover-0.39*hit;
+                    roll+=sign*0.48*draw;
+                }
+            }else if(heavy){
+                shoulder-=0.44*draw;elbow+=0.26*draw;swivel+=0.29*hit;
+            }
+        }
+        // Release the shoulder before the grip. Preserve the windup angles
+        // until impact, then let the forearm swing out after the upper arm.
+        double release=0;double wrist=0;
+        if(fall!=null){
+            double spread=FallPose.Ease(t*1.12);
+            release=FallPose.Ease((t-0.18)*1.13);
+            double arc=Math.Sin(spread*3.14159);
+            double far=fall.side==side?1.0:0.0;
+            double rest=heavy?0.53:0.66;
+            roll=roll*(1-spread)+side*((rest+0.64*far)*spread+0.47*arc);
+            swivel*=1-spread;
+            shoulder=shoulder*(1-spread)-fall.direction*0.10*spread;
+            elbow=elbow*(1-release)-0.18*arc;
+            wrist=side*(0.74-0.47*far)*spread;
+            draw*=1-release;hit*=1-release;recover*=1-release;
+        }
+        Mat4 joint=torso.Mul(this.T(side*(heavy?22:17),30,0)).Mul(this.Y(swivel)).Mul(this.Z(roll));
+        Mat4 upper=joint.Mul(this.X(shoulder));
+        Mat4 fore=upper.Mul(this.T(0,-19,0)).Mul(this.X(elbow));
+        if(fall!=null){fore=fore.Mul(this.Z(wrist));}
+        Mat4 hand=fore.Mul(this.T(0,-20,0)).Mul(this.X(-elbow-shoulder));
+        this.Part(6,upper);this.Part(7,fore);
+        if(fall!=null){
+            hand=hand.Mul(this.Z(-roll*release-wrist));
+            if(style==0 || style==5){
+                if(style==0 && side<0){
+                    Mat4 bow=hand.Mul(this.Z(0.96+0.29*release));
+                    this.Part(8,bow);this.StringHalf(bow,1,11);this.StringHalf(bow,-1,11);
+                }
+                if(style==5 && side>0){this.Regalia(7,hand.Mul(this.X(1.79*(1-release))).Mul(this.Z(-1.26*release)));}
+                return;
+            }
+        }
+        if(style==6){if(side<0){this.Regalia(9,hand.Mul(this.X(-0.2-0.63*draw+0.86*hit)).Mul(this.Z(0.64+0.09*run)));}return;}
+        if(style==3){
+            Mat4 blade=hand.Mul(this.X((1.24+0.25*run-1.1*draw+0.55*hit)*(1-release))).Mul(this.Z(-side*(0.37+0.71*release)));
+            if(this.cutter!=null && side==(this.cutter.form==0?-1:1)){blade=this.AlignEdge(blade,16,52);}
+            this.TrackWeapon(blade,side,16,52,12);this.Regalia(1,blade);return;
+        }
+        if(style==4){
+            if(side<0){
+                Mat4 fork=hand.Mul(this.X(-0.25*(1-release)+0.99*draw+1.76*hit)).Mul(this.Z(0.87-0.64*hit+0.35*release));
+                fork=this.AlignEdge(fork,0,91);
+                this.TrackWeapon(fork,side,0,91,40);this.Regalia(3,fork);
+            }
+            return;
+        }
+        if(heavy && side==1){
+            Mat4 shield=hand.Mul(this.T(0,0,6)).Mul(this.Y(0.21));
+            if(style== -2){this.Module(61,shield);}else{this.Part(9,shield);}
+        }
+        if(heavy && side<0){
+            Mat4 sword=hand.Mul(this.X(-0.12-1.17*draw+1.57*hit+0.42*recover)).Mul(this.Z(0.96-0.52*draw));
+            sword=this.AlignEdge(sword,0,69);
+            if(style== -2){this.Module(60,sword);}else{this.TrackWeapon(sword,side,0,69,14);this.Part(8,sword);}
+        }
+        if(!heavy && side<0){
+            if(style<0){
+                Mat4 staff=hand.Mul(this.X(0.24+hit*1.02-draw*0.61)).Mul(this.Z(0.19+0.62*release));
+                if(this.wand!=null){
+                    this.wand.x=staff.M1*56+staff.M3;this.wand.h=staff.M5*56+staff.M7;
+                    this.wand.z=staff.M9*56+staff.M11;this.wand.ready=true;
+                }
+                this.Module(54,staff);
+            }
+            else{this.Part(mage?18:16,hand.Mul(this.X(0.03+hit*0.95-draw*0.52)).Mul(this.Z(mage?0.88:0.0)));}
+        }
+    }
+    void Crab(Fighter u,double tick,double heading,double drop){
+        this.group=u.crowned?164:80+u.style*5;
+        double phase=tick*0.072+u.style*2;
+        double lift=u.cast>0?Math.Sin((44-u.cast)*0.0714):0.0;
+        double attack=u.swing>0?Math.Sin((16-u.swing)*0.19635):0.0;
+        double h=(30+Math.Sin(phase)*1.7+lift*8-attack*6-u.flash*0.81)*(1-drop)+15*drop;
+        Mat4 root=this.T(u.x,0,u.y).Mul(this.Y(heading)).Mul(this.Z(0.17*drop));
+        if(u.crowned){root=root.Mul(Mat4.Scale(1.42f,1.42f,1.42f));}
+        this.Part(0,root.Mul(this.T(0,h,0)).Mul(this.X(attack*0.22-lift*0.17)).Mul(this.Z(0.03*Math.Cos(phase))));
+        for(int s=-1;s<=1;s+=2){
+            for(int i=0;i<3;i++){
+                double a=(i-1)*0.56+0.16;
+                double x=s*31*Math.Cos(a);double z=-31*Math.Sin(a);
+                double dx=s*(32-12*drop)*Math.Cos(a);double dz=-32*Math.Sin(a);
+                double rise=9+2*Math.Sin(phase+s*i)-lift*6-7*drop;
+                this.Part(1,this.Segment(root,x,h-6,z,dx,rise,dz).Mul(Mat4.Scale(0.77f,1,0.77f)));
+                this.Part(2,this.Segment(root,x+dx,h-6+rise,z+dz,s*15,6-h-rise,dz*0.57).Mul(Mat4.Scale(0.85f,(float)((h+rise)/42),0.85f)));
+            }
+            double wave=Math.Sin(phase+s);
+            double dx=s*(22-attack*9);double dy=(lift*32+wave*3+attack*10)*(1-drop)-8*drop;double dz=28+attack*18;
+            double length=Math.Sqrt(dx*dx+dy*dy+dz*dz);
+            this.Part(1,this.Segment(root,s*32,h,19,dx,dy,dz).Mul(Mat4.Scale(1,(float)(length/35),1)));
+            Mat4 claw=root.Mul(this.T(s*32+dx,h+dy,19+dz)).Mul(this.Y(-s*(0.26+attack*0.35))).Mul(this.X(-lift*0.9+attack*0.31+drop*1.48)).Mul(this.Z(s*0.82));
+            this.Part(3,claw);this.Part(4,claw.Mul(this.T(0,12,6)).Mul(this.X(-0.47-wave*0.12+attack*0.48-lift*0.55)));
+        }
+    }
+    // Render the previous skeletal poses before opaque actors. Never write ghost depth.
+    public int Echoes(Fighter u,double tick,int budget){
+        Motion trail=u.motion;
+        if(trail.count<2 || budget<=0 || (tick-trail.lastDash>11 && tick-trail.lastRun>4)){return 0;}
+        int used=0;double px=u.x;double py=u.y;
+        for(int i=1;i<trail.count && used<budget;i++){
+            EchoPose pose=trail.Back(i);double age=tick-pose.tick;
+            bool dash=pose.dash>0;
+            if(age>12){break;}
+            if(dash){if(pose.dash%2!=0){continue;}}
+            else if(!pose.fast || i!=7 || tick-trail.lastDash<10 || tick-trail.lastRun>4){continue;}
+            double dx=px-pose.x;double dy=py-pose.y;
+            if(dx*dx+dy*dy<625){continue;}
+            if(used==0){
+                this.c.SetPbrMaps3D("",1);this.c.SetBlend3D(true,false);
+                if(u.side==1){this.c.SetMaterial3D(0,1,0.63f,0.095f,0.02f);}
+                else if(u.style==3){this.c.SetMaterial3D(0,1,0.29f,0.11f,0.8f);}
+                else if(u.style==5){this.c.SetMaterial3D(0,1,0.74f,0.25f,0.015f);}
+                else{this.c.SetMaterial3D(0,1,0.015f,0.4f,0.72f);}
+                this.c.SetRimLight3D(0.3f,0.77f,1,1.9f);
+            }
+            double strength=dash?(13-age)/13.0:(5-tick+trail.lastRun)*0.066;
+            this.tint=((int)(52*strength)<<24) | 0x00B9E5FF;
+            Fighter f=this.echo;f.side=u.side;f.style=u.style;f.heroId=u.heroId;f.heading=pose.angle;f.stride=pose.stride;
+            f.gait=pose.gait;f.dash=pose.dash;f.swing=pose.action;f.shotCD=pose.shotCD;f.haste=pose.fast?1:0;
+            this.ghostPose=pose;f.SavePose();this.Render(f,pose.tick,1,pose.x,pose.y);
+            used++;px=pose.x;py=pose.y;
+        }
+        if(used>0){
+            this.tint=-1;this.c.SetBlend3D(false,true);
+            this.Surface();this.c.SetRimLight3D(0.085f,0.095f,0.12f,3.5f);
+        }
+        return used;
+    }
+    public void Fallen(Fighter u,double age){
+        FallPose f=u.fall;
+        double opacity=f.Opacity(age);if(opacity<0.004){return;}
+        double slide=f.Slide(age);
+        double rest=FallPose.Ease(age/f.impact);
+        int shade=(int)(255-86*rest);
+        this.tint=((int)(255*opacity*opacity)<<24)|(shade<<16)|((shade+(int)(18*rest))<<8)|(shade+(int)(32*rest));
+        if(opacity<1){this.c.SetBlend3D(true,true);}
+        this.DrawPose(u,f.pose.tick+age,1,f.pose.x+slide*f.dx,f.pose.y+slide*f.dz,f);
+        if(opacity<1){this.c.SetBlend3D(false,true);}
+        this.tint=-1;
+    }
+    // Solve the trailing foot from the falling hip. The nearer knee stays
+    // flexed on a backward fall, while a forward fall rolls over the toes.
+    void FallenLeg(Mat4 pelvis,FallPose f,int s,double t,double hip,double phase){
+        double weight=FallPose.Ease(t);
+        double knee=s==f.side?0.64:0.20;
+        double front=f.direction;
+        double delta=front>0?46:(49-16*knee);
+        double step=s*(5+12*f.pose.gait*Math.Cos(phase))*(1-weight);
+        double reach=step-front*weight*delta;
+        double down=hip-7+2*weight;
+        double d=Math.Sqrt(down*down+reach*reach);
+        double bend=Math.Acos(Math.Min(1.0,d/50));
+        double axis=-Math.Atan2(reach,down);
+        // Forward falls put the knee on the ground, with the heel above it.
+        if(front>0){double k=FallPose.Ease((t-0.34)/0.66);axis+=(1.59-axis)*k;bend+=(0.24*knee-bend)*k;}
+        Mat4 thigh=pelvis.Mul(this.T(s*8,0,0)).Mul(this.Y(-front*s*weight*(0.09+knee*0.46))).Mul(this.X(axis-bend));
+        Mat4 shin=thigh.Mul(this.T(0,-25,0)).Mul(this.X(2*bend));
+        this.Part(3,thigh);this.Part(4,shin);
+        this.Part(5,shin.Mul(this.T(0,-25,0)).Mul(this.X((front>0?2.65:-1.25)*weight-axis-bend)).Mul(this.Y(s*(0.14+0.41*weight))));
+    }
+    public void Render(Fighter u,double tick,double alpha,double wx,double wy){
+        this.DrawPose(u,tick,alpha,wx,wy,null);
+    }
+    void DrawPose(Fighter u,double tick,double alpha,double wx,double wy,FallPose fall){
+        this.poseSample=null;
+        this.wand=!this.casting && u.role==4 && fall==null && tick-u.firedAt<=1 && !u.staff.ready?u.staff:null;
+        if(fall==null && this.inBattle && u.role==2 && u!=this.echo && u.motion.count>0){this.poseSample=u.motion.Back(0);}
+        double heading=u.priorHeading+(u.heading-u.priorHeading)*alpha;
+        double t=0;double drop=0;double settle=0;
+        if(fall!=null){
+            t=(tick-fall.pose.tick)/fall.impact;
+            heading=fall.pose.angle+fall.turn*FallPose.Ease(t*1.32);
+            drop=FallPose.Ease(t);settle=FallPose.Ease((t-0.12)/0.88);
+            tick=fall.pose.tick+Math.Min(t,1.28)*fall.impact;
+        }
+        if(u.role==5){this.Crab(u,tick,heading,drop);return;}
+        bool heavy=u.role==2?(u.style==1 || u.style==4):u.role==3;
+        bool mage=u.role==2 && (u.style==2 || u.style==6);
+        this.group=u.side*40+(heavy?20:0);
+        double pitch=0;double roll=0;
+        if(u.role==2 && u!=this.echo){
+            double kick=u.motion.Kick(tick)*(heavy?0.69:1.0);
+            pitch=u.motion.pitch*kick;roll=u.motion.roll*kick;
+        }
+        Mat4 basePose=this.T(wx,0,wy);
+        if(u.role==1){this.Beacon(u,tick,true);return;}
+        if(u.role==0){
+            this.Part(12,basePose);
+            float size=1.42f;
+            Mat4 crystal=basePose.Mul(this.T(0,u.CrystalHeight(tick),0)).Mul(this.Y(tick*0.013)).Mul(Mat4.Scale(size,size,size));
+            this.Part(14,crystal);return;
+        }
+        if(u.IsCannon()){
+            double travel=fall==null?u.priorStride+(u.stride-u.priorStride)*alpha:fall.pose.stride;
+            this.Carriage(u,basePose.Mul(this.Y(heading)),tick,travel,drop);return;
+        }
+        float size=u.role==2?(heavy?1.03f:1f):(u.IsGuard()?0.66f:0.49f);
+        double vault=Math.Sin((u.priorDash+(u.dash-u.priorDash)*alpha)*0.39269908);
+        if(fall!=null){vault=Math.Sin(fall.pose.dash*0.39269908)*(1-FallPose.Ease(t*1.7));}
+        Mat4 root=basePose.Mul(this.Y(heading)).Mul(this.T(0,14*vault,0)).Mul(this.X(0.35*vault)).Mul(Mat4.Scale(size,size,size));
+        double phase=(u.priorStride+(u.stride-u.priorStride)*alpha)*3.14159265/(38.0*size);
+        double run=Math.Max(u.priorGait+(u.gait-u.priorGait)*alpha,vault);
+        if(fall!=null){run=fall.pose.gait*(1-drop);phase=fall.pose.stride*3.14159265/(38.0*size);}
+        double sprint=u.haste>0?run:0;
+        double breath=Math.Sin(tick*0.058+u.side*2+u.style);
+        double draw=0;double hit=0;double recover=0;
+        double action=u.swing;if(u.cast>action){action=u.cast;}
+        if(fall!=null){action=fall.pose.action;}
+        if(u.priorAction>action && u.priorAction-action==1){action+=1-alpha;}
+        this.cutter=null;
+        if(u!=this.echo && fall==null && u.Melee() && u.cast==0 && u.swing>0){
+            this.cutter=u;
+            this.stroke.Sample(action,u.drawTicks,u.landed==u.lastCut+3);
+            draw=this.stroke.load;hit=this.stroke.drive;recover=this.stroke.follow;
+        }else if(action>7){
+            draw=Math.Max(0.0,Math.Min(1.0,u.shotCD>=147?(25.0-action)/18.0:(14.0-action)/7.0));
+            if(u.role==2 && u!=this.echo && u.cast==0 && u.drawTicks<6){
+                draw=Math.Max(0.0,Math.Min(1.0,(8.0+u.drawTicks-action)/(u.drawTicks+1.0)));
+            }
+        }
+        else if(action>0){double t=(7.0-action)/7.0;draw=Math.Exp(-14*t);hit=Math.Sin(3.14159*Math.Sqrt(t));recover=1-t;}
+        bool shooting=fall==null && u.role==2 && (u.style==0 || u.style==5);
+        if(shooting){
+            int pull=u.cast>0?(u.shotCD>=147?17:5):u.drawTicks;
+            if(u==this.echo){pull=this.ghostPose.pullTicks;}
+            this.shot.Sample(action,pull);draw=this.shot.tension;hit=this.shot.recoil;
+        }
+        // The instant twin cut starts with a crossing sweep, then settles into a low stance.
+        double sweep=0;double crouch=0;
+        if(u.role==2 && u.style==3 && u.cast>0 && u!=this.echo && tick-u.motion.cutAt<12){
+            double t=Math.Max(0.0,tick-u.motion.cutAt)/12.0;
+            draw=Math.Exp(-10*t);hit=Math.Sin(3.14159*Math.Sqrt(t));
+            sweep=Math.Sin(6.283185*t)*(1-t);crouch=8*hit;
+        }
+        double along=1;double across=0;double brake=0;
+        EchoPose current=u==this.echo?this.ghostPose:this.poseSample;
+        if(current!=null){
+            EchoPose prior=u!=this.echo && u.motion.count>1?u.motion.Back(1):current;
+            along=prior.forward+(current.forward-prior.forward)*alpha;
+            across=prior.lateral+(current.lateral-prior.lateral)*alpha;
+            brake=prior.brake+(current.brake-prior.brake)*alpha;
+        }
+        // The pelvis travels between the planted feet. Compensate in both IK chains.
+        double load=u.role==2?(1-run*0.74):(u.role==3?1.23:0.65);
+        double thrust=heavy?6.8:(u.style==5?-4.8:(u.style==3?5.1:2.0));
+        double drive=hit;
+        if(this.cutter!=null){
+            drive=this.stroke.lead;
+            thrust=u.role==3?6.6:(u.style==4?12.0:(u.style==3?9.0:8.5));
+            crouch+=3.1*drive+1.8*draw;
+        }
+        double surge=(thrust*drive-3.1*draw)*load;
+        double shift=(hit-draw)*load*(heavy?3.6:2.1)+1.45*run*Math.Sin(phase);
+        double hip=53-crouch+breath*0.7-run*(2+Math.Cos(phase*2)*1.65)-draw*3-5*brake-hit*load*(heavy?3:1.5);
+        if(fall==null){
+            this.Leg(root,-1,phase,run,hip,along,across,shift,surge);this.Leg(root,1,phase,run,hip,along,across,shift,surge);
+        }
+        root=root.Mul(this.T(shift,0,surge));
+        double twist=1.34*sweep+Math.Sin(phase)*0.14*run+(heavy?-0.55:0.34)*draw+hit*(heavy?0.68:-0.19);
+        if(this.cutter!=null){
+            double sign=u.form==0?1.0:-1.0;
+            if(u.role==2 && u.style==3){twist=sign*(-0.53*draw+0.42*drive+0.57*recover);}
+            else if(u.role==2 && u.style==4){twist=-0.32*draw+0.43*drive+0.17*sign*recover;}
+            else{twist=sign*(-0.62*draw+0.48*drive+0.57*recover);}
+            twist+=Math.Sin(phase)*0.14*run;
+        }
+        double flinch=u.role==2?-pitch:Math.Sin(u.flash*0.523599)*0.12;
+        double aim=shooting?this.shot.ready:0.0;
+        twist=twist*(1-aim)+(u.style==0?0.064:-0.035)*aim;
+        double lean=(run*0.25+sprint*0.16)*along*(1-aim)-brake*0.13;
+        Mat4 torso=root.Mul(this.T(0,hip,0)).Mul(this.Z(roll)).Mul(this.Y(twist)).Mul(this.Z(-across*run*0.19-shift*0.021)).Mul(this.X(0.05+lean+hit*(u.style==5?-0.11:0.19)-draw*0.11+aim*0.22-flinch));
+        if(fall!=null){
+            double bounce=Math.Sin(3.14159*FallPose.Ease((t-1)/0.29));
+            double loss=FallPose.Ease(t*1.10);
+            hip=hip*(1-loss)+(heavy?16:13)*loss+2.6*bounce;
+            Mat4 pelvis=root.Mul(this.T(-shift*drop,hip,-surge*drop));
+            this.FallenLeg(pelvis,fall,-1,t,hip,phase);this.FallenLeg(pelvis,fall,1,t,hip,phase);
+            double leanBack=fall.direction*(1.55*settle+0.14*Math.Sin(drop*3.14159)-0.085*bounce);
+            twist=twist*(1-drop)+fall.side*(0.29*Math.Sin(drop*3.14159)+0.09*drop);
+            torso=pelvis.Mul(this.X(leanBack+lean*(1-drop))).Mul(this.Z(-fall.side*0.17*drop)).Mul(this.Y(twist));
+            breath*=1-drop;hit*=1-drop;
+        }
+        int style=u.role==2?u.style:(u.IsGuard()?-2:-1);
+        if(style>=5){this.Regalia(style+5,torso);}else if(style>=3){this.Regalia(style+1,torso);}else{this.Part(0,torso);}
+        Mat4 head=torso.Mul(this.T(0,style>=5?52:(style>=0?51:48),2)).Mul(this.Y(-twist*0.75)).Mul(this.X((style>=0?-0.14:-0.23)-run*0.15));
+        if(fall!=null){head=head.Mul(this.Y(fall.side*0.64*settle)).Mul(this.X(0.13*drop-fall.direction*0.23*Math.Sin(3.14159*settle)));}
+        if(style>=0){head=head.Mul(Mat4.Scale(0.88f,0.95f,0.90f));}
+        if(style<0){
+            this.Module(u.IsGuard()?59:(heavy?52:53),head);
+            Mat4 tail=torso.Mul(this.T(0,26,-12)).Mul(this.X(0.14+run*0.58+0.12*hit)).Mul(this.Z(run*0.21*Math.Sin(phase)));
+            this.Module(55,tail);
+        }
+        else if(u.heroId>=7){this.Part(116+u.side*8+u.heroId-7-this.group,head);}
+        else if(style>=5){this.Regalia(style==5?6:8,head);}else if(style>=3){this.Regalia(style==3?0:2,head);}
+        else{this.Part(mage?17:(u.role==2?1:15),head);}
+        if(u.role==2){
+            int face=this.faceRig.Profile(u.heroId);
+            if(face>=0 && !this.casting){
+                double effort=Math.Max(draw,Math.Max(hit,recover*0.75));
+                double force=Math.Sqrt(u.motion.pitch*u.motion.pitch+u.motion.roll*u.motion.roll);
+                int p=this.faceRig.Pose(face,u.side,u.lane,tick,effort,tick-u.motion.stagger,force,Math.Sin(u.heading-u.priorHeading));
+                if(fall!=null){p=t<0.34?11:5;}
+                if(u!=this.echo){this.c.SetPbrMaps3D("",1);this.c.SetMaterial3D(0,0.58f,0,0,0);}
+                this.c.DrawMesh3DEx(this.expressions[face*this.faceRig.poses+p],Mat4.Mul(this.vp,head),head,this.tint,this.iris);
+                if(u!=this.echo){this.Surface();}
+            }
+        }
+        if(style==2){
+            this.Part(19,fall!=null?torso:root.Mul(this.T(0,hip,0)).Mul(this.Y(twist*0.5)).Mul(this.X(run*0.28)));
+            for(int i=0;i<3 && fall==null;i++){
+                double theta=tick*0.042+i*2.0944;
+                this.Part(14,root.Mul(this.T(43*Math.Cos(theta),67+9*Math.Sin(theta*2),43*Math.Sin(theta))).Mul(this.Y(theta)).Mul(Mat4.Scale(0.16f,0.17f,0.16f)));
+            }
+        }
+        if(u.role==2){
+            Mat4 back=torso.Mul(this.T(0,36,-10)).Mul(Mat4.Scale(style==3?0.73f:(style==4?1.17f:1f),style==3?0.77f:1f,1));
+            int id=this.garments[style];int drawn=0;
+            if(id>0 && this.embroidery[u.side]!=null){
+                this.cloak.Pose(tick*0.081+style,phase,run,fall!=null?0:Math.Sin(u.heading-u.priorHeading),hit,vault);
+                if(this.c.SetBones3D(this.cloak.palette,12)>0){
+                    if(this.casting){drawn=this.c.ShadowDrawSkinned(id,back);}
+                    else{
+                        if(u!=this.echo){this.c.SetPbrMaps3D("",1);this.c.SetMaterial3D(0,0.84f,0,0,0);}
+                        drawn=this.c.DrawMesh3DSkinned(id,Mat4.Mul(this.vp,back),back,this.tint,this.embroidery[u.side]);
+                        if(u!=this.echo){this.Surface();}
+                    }
+                    this.c.SetBones3D(this.cloak.palette,0);
+                }
+            }
+            if(drawn<=0){this.Part(2,back.Mul(this.X(0.04+run*0.43+breath*0.055)));}
+        }
+        if(style==0){this.Part(10,head.Mul(this.T(0,9,-10)).Mul(this.X(run*0.56+breath*0.1)).Mul(this.Z(0.15*Math.Sin(phase)*run)));}
+        if(style==5){
+            this.Regalia(12,head.Mul(this.T(0,11,-10)).Mul(this.X(run*0.32+breath*0.1-hit*0.23)).Mul(this.Y(0.17*Math.Sin(phase)*run)));
+        }
+        if(fall==null && style==0){this.Archery(torso,run,phase);return;}
+        if(fall==null && style==5){this.Gun(torso,run,phase);return;}
+        for(int s=-1;s<=1;s+=2){this.Arm(torso,heavy,mage,style,s,phase,run,draw,hit,recover,fall,t);}
+        this.cutter=null;
+    }
+}

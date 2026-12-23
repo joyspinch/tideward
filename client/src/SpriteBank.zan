@@ -1,0 +1,73 @@
+using System;
+using System.IO;
+using Zan.Drawing;
+using Zan.Drawing.Imaging;
+using Zan.IO.Compression;
+
+// Software fallback only. Recreate the per-class accents from tools/market.py
+// and the three mirrored directions from tools/art.py once per requested tile.
+public class SpriteBank {
+    ImageBuffer[] sheets=new ImageBuffer[8];
+    string[] frames=new string[2*8*40];
+    int[] recent=new int[2*8*40];
+    int clock;
+    public int resident;
+    // 256x256 ARGB tiles. Keep the most recent 24 MiB across rematches.
+    void MakeRoom(){
+        if(this.resident<96){return;}
+        int oldest=-1;
+        for(int i=0;i<this.frames.Length;i++){
+            if(this.frames[i]!=null && (oldest<0 || this.recent[i]<this.recent[oldest])){oldest=i;}
+        }
+        ImageCodec.Evict(this.frames[oldest]);this.frames[oldest]=null;this.resident--;
+    }
+    int[] baseId=new int[]{2,3,4,5,2,3,2,5};
+    int[] dyes=new int[]{0,0,0,0,0xA246F3,0xFFC04B,0xFF5D24,0x48FF9C};
+    byte[] masks;
+    int Tint(int pixel,int dye){
+        int r=(pixel>>16)&255;int g=(pixel>>8)&255;int b=pixel&255;
+        return (pixel&0xFF000000)|((r*(dye>>16)/255)<<16)|((g*((dye>>8)&255)/255)<<8)|(b*(dye&255)/255);
+    }
+    public string Frame(int side,int sprite,int pose,int facing){
+        int style=sprite<6?sprite-2:sprite-3;
+        int id=(side*8+style)*40+facing*5+pose;
+        this.clock++;this.recent[id]=this.clock;
+        if(this.frames[id]!=null){return this.frames[id];}
+        int baseType=this.baseId[style];int index=side*4+baseType-2;
+        if(this.sheets[index]==null){
+            string file="assets/u"+Convert.ToString(side)+Convert.ToString(baseType)+".webp";
+            this.sheets[index]=ImageBuffer.FromBytes(File.ReadAllBytes(file));
+            if(this.sheets[index].Width!=1280 || this.sheets[index].Height!=1280){throw new Exception(file);}
+        }
+        ImageBuffer src=this.sheets[index];
+        int row=facing>4?8-facing:facing;int dye=this.dyes[style];
+        if(dye!=0 && this.masks==null){
+            this.masks=GZip.DecompressBounded(File.ReadAllBytes("assets/dyes.gz"),1228800);
+            if(this.masks==null || this.masks.Length!=1228800){throw new Exception("Invalid dye masks");}
+        }
+        int maskOffset=(side*3+(baseType==5?2:baseType-2))*204800+row*256*160+pose*32;
+        string key="mem:tide-pose-"+Convert.ToString(id);
+        this.MakeRoom();
+        using(ImageBuffer tile=new ImageBuffer(256,256)){
+            for(int y=0;y<256;y++){
+                Span<int> input=new Span<int>(src.Pixels+(nint)((row*256+y)*src.Stride+pose*1024),256);
+                Span<int> output=new Span<int>(tile.Pixels+(nint)(y*tile.Stride),256);
+                for(int x=0;x<256;x++){
+                    int sx=facing>4?255-x:x;
+                    int pixel=input[sx];
+                    bool tint=dye!=0 && (this.masks[maskOffset+y*160+sx/8]&(128>>(sx%8)))!=0;
+                    output[x]=tint?this.Tint(pixel,dye):pixel;
+                }
+            }
+            if(!tile.RegisterAsImageKey(key)){throw new Exception(key);}
+        }
+        this.frames[id]=key;this.resident++;return key;
+    }
+    public void Close(){
+        for(int i=0;i<this.frames.Length;i++){
+            if(this.frames[i]!=null){ImageCodec.Evict(this.frames[i]);this.frames[i]=null;}
+        }
+        this.resident=0;
+        for(int i=0;i<this.sheets.Length;i++){if(this.sheets[i]!=null){this.sheets[i].Dispose();this.sheets[i]=null;}}
+    }
+}

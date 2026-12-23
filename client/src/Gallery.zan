@@ -1,0 +1,61 @@
+using System;
+
+// Isolated from the draft roster, account and combat clocks.
+public class Gallery {
+    public Fighter hero=new Fighter(0,0,2,0,0,100,1,1,1,1);
+    public Camera lens=new Camera();
+    public bool high;
+    public bool rotating;
+    public int action;
+    public int tick;
+    public bool dragging;
+    int previousAction=-1;
+    int actionTick;
+    double initialZoom=3.2;
+    int start;
+    int lastY;
+    public int pan;
+    Fighter striker=new Fighter(1,0,2,0,0,100,1,1,1,1);
+    public Gallery(int style){
+        this.lens.zoom=this.initialZoom;this.hero.SelectHero(style);this.hero.heading=-0.55;this.hero.wanted=-0.55;this.hero.SavePose();
+    }
+    public void Key(int key){
+        if(key>=49 && key<=(this.hero.heroId>=7?56:55)){this.hero.SelectHero((this.hero.heroId>=7?7:0)+key-49);}
+        if(key==37 || key==39){this.hero.SelectHero((this.hero.heroId+(key==37?14:1))%15);}
+        if(key==78){this.hero.SelectHero(this.hero.heroId>=7?0:7);}
+        if(key==32){this.action=(this.action+1)%3;}
+        if(key==82){this.rotating=!this.rotating;}
+        if(key==70){this.high=!this.high;}
+        if(key==84){this.hero.side=1-this.hero.side;}
+        if(key==86){
+            bool close=this.lens.zoom==6.2 && this.pan==235 && !this.high;
+            this.lens.zoom=close?this.initialZoom:6.2;this.pan=close?0:235;this.high=false;
+        }
+        if(key==72){
+            this.striker.x=50*Math.Sin(this.hero.heading+0.61);
+            this.striker.y=50*Math.Cos(this.hero.heading+0.61);
+            this.hero.motion.Hurt(this.hero,this.striker,this.tick,19,true);
+        }
+    }
+    public void Pointer(int kind,int key,int x,int y){
+        if(kind==13){this.lens.zoom=Math.Min(6.2,Math.Max(2.4,this.lens.zoom+(key>0?0.24:-0.24)));}
+        if(kind==2 && key==0){this.start=x;this.lastY=y;this.dragging=true;this.rotating=false;}
+        if(kind==1 && this.dragging){this.hero.wanted+=(x-this.start)*0.012;this.start=x;
+            this.pan+=y-this.lastY;this.lastY=y;
+            if(this.pan>235){this.pan=235;}if(this.pan< -235){this.pan=-235;}
+        }
+        if(kind==3){this.dragging=false;}
+        if(kind==2 && key!=0){this.lens.zoom=this.initialZoom;this.pan=0;this.hero.wanted=-0.55;this.rotating=false;}
+    }
+    public void Step(){
+        Fighter u=this.hero;u.SavePose();this.tick++;
+        if(this.rotating){u.wanted+=0.019;}
+        u.walk=this.action==1?3:0;
+        if(u.walk>0){u.stride+=3.5;}
+        if(this.action!=this.previousAction){this.actionTick=0;this.previousAction=this.action;}
+        int n=this.actionTick%52;this.actionTick++;
+        u.swing=this.action==2 && n<14?14-n:0;
+        if(u.Melee()){u.drawTicks=7;u.form=((this.actionTick-1)/52)%2;}
+        u.Animate();
+    }
+}

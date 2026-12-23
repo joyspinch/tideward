@@ -1,0 +1,50 @@
+using System;
+using Zan.Game.Render3D;
+
+// Lane paths and tower anchors are the navigation control points in world units.
+// Only the visible pavement is interpolated. V is measured along the centreline.
+public class Paving {
+    double Curve(double a,double b,double c,double d,double t){
+        return b+0.5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(-a+3*b-3*c+d)));
+    }
+    public Mesh3D Roads(Valley map){
+        Mesh3D m=new Mesh3D();double[] x=new double[257];double[] z=new double[257];
+        for(int lane=0;lane<3;lane++){
+            for(int j=0;j<256;j++){
+                int k=j/16;int a=Math.Max(0,k-1);int b=Math.Min(16,k+2);double t=(j%16)/16.0;
+                x[j]=this.Curve(map.X(lane,a),map.X(lane,k),map.X(lane,k+1),map.X(lane,b),t);
+                z[j]=this.Curve(map.Y(lane,a),map.Y(lane,k),map.Y(lane,k+1),map.Y(lane,b),t);
+            }
+            x[256]=map.X(lane,16);z[256]=map.Y(lane,16);
+            double length=0;
+            for(int j=1;j<256;j++){
+                double dx=x[j]-x[j-1];double dz=z[j]-z[j-1];length+=Math.Sqrt(dx*dx+dz*dz);
+                dx=x[j+1]-x[j-1];dz=z[j+1]-z[j-1];double inv=1/Math.Sqrt(dx*dx+dz*dz);
+                for(int i=0;i<=8;i++){
+                    double w=(i-4)*34;double px=x[j]-w*dz*inv;double pz=z[j]+w*dx*inv;
+                    double home=Math.Sqrt((px-x[0])*(px-x[0])+(pz-z[0])*(pz-z[0]));
+                    double away=Math.Sqrt((px-x[256])*(px-x[256])+(pz-z[256])*(pz-z[256]));
+                    double fade=FallPose.Ease((Math.Min(home,away)-363)/66);
+                    float tone=(float)(0.97+0.035*Math.Sin(length/127)+0.02*Math.Cos(px/59+pz/113));
+                    int n=m.VertexC((float)px,0.24f,(float)pz,0,1,0,i/8f,(float)(length/408),tone*(lane==2?0.91f:1f),tone*(lane==2?0.96f:1f),tone*(lane==2?1.06f:0.98f),(float)fade);
+                    if(i>0 && j>1){m.Quad(n-10,n-9,n,n-1);}
+                }
+            }
+        }
+        return m;
+    }
+    public Mesh3D Towers(Valley map){
+        Mesh3D m=new Mesh3D();
+        for(int lane=0;lane<3;lane++){
+            for(int k=4;k<=12;k+=8){
+                double x=map.X(lane,k);double z=map.Y(lane,k);
+                for(int i=0;i<4;i++){
+                    int u=i/2;int v=i==1 || i==2?1:0;
+                    int n=m.Vertex((float)(x+408*u-204),0.42f,(float)(z+408*v-204),0,1,0,u,v);
+                    if(i==3){m.Quad(n-3,n-2,n-1,n);}
+                }
+            }
+        }
+        return m;
+    }
+}

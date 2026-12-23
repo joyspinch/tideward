@@ -1,0 +1,84 @@
+using System;
+using System.IO;
+using Zan.IO.Compression;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Kit;
+using Zan.Game.Render3D;
+
+// Shore clearance is measured on the same 20-unit lattice as the terrain.
+// Sampling positions come from the visible pose ring, never from draw history.
+public class River {
+    byte[] bank;
+    int current;
+    int ring;
+    string foam;
+    public void Load(Canvas c,double[] hills){
+        this.bank=GZip.DecompressBounded(File.ReadAllBytes("assets/shore.gz"),58081);
+        if(this.bank==null || this.bank.Length!=58081){throw new Exception("Invalid shoreline");}
+        this.foam=CDraw.BlitSource(c,"assets/current.png");
+        Mesh3D m=new Mesh3D();int[] ix=new int[58081];
+        for(int j=0;j<=240;j++){
+            for(int i=0;i<=240;i++){
+                int k=j*241+i;
+                if(Math.Abs(i-j)>32){continue;}
+                double alpha=FallPose.Ease((this.bank[k]-15)/36.0);
+                // Keep both layers immediately above the displaced surface.
+                ix[k]=m.VertexC(i*20,(float)hills[k]+0.65f,j*20,0,1,0,(i+j)*0.033f,(j-i)*0.044f,1,1,1,(float)alpha);
+                if(i>0 && j>0 && Math.Abs(i-j)<32 && (this.bank[k]>15 || this.bank[k-1]>15 || this.bank[k-241]>15 || this.bank[k-242]>15)){
+                    m.Quad(ix[k-242],ix[k-1],ix[k],ix[k-241]);
+                }
+            }
+        }
+        Breakers forms=new Breakers();this.ring=c.MeshUpload(forms.Ring());this.current=c.MeshUpload(m);
+    }
+    double Clearance(double x,double z){
+        if(x<0 || z<0 || x>=4800 || z>=4800){return 0;}
+        int i=(int)(x/20);int j=(int)(z/20);int k=i+j*241;
+        double a=x/20-i;double b=z/20-j;
+        return (this.bank[k]*(1-a)+this.bank[k+1]*a)*(1-b)+(this.bank[k+241]*(1-a)+this.bank[k+242]*a)*b;
+    }
+    void Crest(Canvas c,Mat4 vp,double x,double z,double radius,double turn,double opacity){
+        double room=this.Clearance(x,z)-5;
+        if(room<10 || radius<1){return;}
+        float size=(float)Math.Min(room,radius);
+        int a=(int)(opacity*FallPose.Ease(room/radius)*255);
+        if(a<3){return;}
+        Mat4 m=Mat4.Translate((float)x,1,(float)z).Mul(Mat4.RotateAxis(0,1,0,(float)turn)).Mul(Mat4.Scale(size,1,size));
+        c.DrawMesh3D(this.ring,Mat4.Mul(vp,m),(a<<24)|0xD3FFFF,"");
+    }
+    public void Draw(Canvas c,Mat4 vp,Camera cam,Battle g,int[] order,int count,double blend){
+        if(this.current<=0 || Math.Abs(cam.x-cam.y)>600+1450/cam.zoom){return;}
+        double time=g.tick-1+blend;
+        c.SetBlend3D(true,false);
+        c.SetUvTransform3D(1,1,(float)(-time/235),0);
+        c.DrawMesh3D(this.current,vp,-1,this.foam);
+        c.SetUvTransform3D(1.61f,1.36f,(float)(-time/196),0.37f);
+        c.DrawMesh3D(this.current,vp,0x95CAFFFF,this.foam);
+        c.SetUvTransform3D(1,1,0,0);
+        for(int i=0;i<count;i++){
+            Fighter u=g.units[order[i]];
+            if(u.life<=0 || (u.role!=2 && u.role!=5) || Math.Abs(u.x-u.y)>580){continue;}
+            if(u.role==5){
+                for(int j=0;j<2;j++){
+                    double age=((g.tick+33*j)%66+blend)/67;
+                    this.Crest(c,vp,u.x,u.y,38+age*48,age*0.52+j*2,0.53*Math.Sin(age*3.141593));
+                }
+            }else{
+                Motion track=u.motion;
+                for(int j=0;j+1<track.count;j++){
+                    EchoPose p=track.Back(j);EchoPose before=track.Back(j+1);
+                    bool dash=p.dash>0 || before.dash>0;
+                    double step=(u.style==1 || u.style==4)?39.14:38.0;
+                    int foot=(int)(p.stride/step);
+                    if(dash?p.tick%2!=0:foot==(int)(before.stride/step)){continue;}
+                    double age=(time-p.tick)/14; if(age<0 || age>=1){continue;}
+                    double side=dash?0.0:(foot%2==0?9.0:-9.0);
+                    double x=p.x+side*Math.Cos(p.angle);double z=p.y-side*Math.Sin(p.angle);
+                    this.Crest(c,vp,x,z,(dash?17:6)+(dash?37:29)*Math.Sqrt(age),p.angle+age,0.93*(1-age*age));
+                }
+            }
+        }
+        c.SetBlend3D(false,true);
+    }
+}

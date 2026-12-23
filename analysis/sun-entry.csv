@@ -1,0 +1,7 @@
+run,version,enter_first_ms,enter_again_ms,first_3v3_interval_ms,repeat_3v3_interval_ms
+repeat-a1,previous,719,47,561,22
+repeat-b1,current,625,31,497,18
+repeat-b2,current,704,109,673,16
+repeat-a2,previous,875,32,710,19
+repeat-a3,previous,610,125,579,9
+repeat-b3,current,547,31,412,22

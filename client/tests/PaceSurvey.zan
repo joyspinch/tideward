@@ -1,0 +1,95 @@
+using System;
+// Track both teams independently. Count a new two-player advantage only
+// after the previous ten-second observation and a return below the threshold.
+public class PushWindows {
+    bool[] ahead=new bool[2];
+    int[] until=new int[2];
+    int[] hp=new int[2];
+    bool[] started=new bool[2];
+    int windows;
+    int attacks;
+    int damage;
+    int FortLife(Battle g,int side){
+        int total=0;
+        for(int j=0;j<4;j++){total+=g.units[(1-side)*4+j].life;}
+        return total;
+    }
+    public void Sample(Battle g){
+        if(g.tick<g.SiegeTime() || g.tick>=g.TideTime()){return;}
+        int lead=0;
+        for(int j=g.heroStart;j<g.campStart;j++){
+            Fighter u=g.units[j];
+            if(u.life>0){lead+=u.side==0?1:-1;}
+        }
+        for(int side=0;side<2;side++){
+            bool now=(side==0?lead:-lead)>=2;
+            if(this.until[side]>0){
+                if(!this.started[side]){
+                    for(int i=0;i<g.fx.Count;i++){
+                        Ripple e=g.fx[i];
+                        if(e.tag==0 && e.side==side && e.source!=g.me && e.source.role==2 && e.target.role<2 && e.windup>0 && e.windup==e.windupSpan){
+                            this.started[side]=true;this.attacks++;break;
+                        }
+                    }
+                }
+                if(g.tick==this.until[side] || g.result!=0){
+                    if(this.FortLife(g,side)<this.hp[side]){this.damage++;}
+                    this.until[side]=0;
+                }
+            }
+            if(now && !this.ahead[side] && this.until[side]==0 && g.tick+500<g.TideTime() && g.result==0){
+                this.windows++;this.until[side]=g.tick+500;
+                this.started[side]=false;this.hp[side]=this.FortLife(g,side);
+            }
+            this.ahead[side]=now;
+        }
+    }
+    public string Summary(){
+        return ","+Convert.ToString(this.windows)+","+Convert.ToString(this.attacks)+","+Convert.ToString(this.damage);
+    }
+}
+public class PaceSurvey {
+    public static void Main(){
+        PaceSurvey.Group(false,false);
+        PaceSurvey.Group(true,false);
+        PaceSurvey.Group(false,true);
+        PaceSurvey.Group(true,true);
+    }
+    static void Group(bool expert,bool extra){
+        Console.WriteLine("tempo,size,script,seconds,winner,firstTowerTick,exposedTick,endTick,coreHP,erosionHP,tideKill,windows,botAttack,fortDamage,crownSpawn,crownKill,crownTeam,blueHits,redHits,crownStrikes,botStrikes");
+        for(int tempo=0;tempo<3;tempo++){
+            for(int size=extra?5:3;size<=5;size+=2){
+                for(int script=1;script<=3;script++){
+                    Battle g=MatchScript.Lineup(expert,extra,size,script,tempo);
+                    int blue=0;int red=0;
+                    PushWindows monitor=new PushWindows();
+                    while(g.result==0 && g.tick<g.TowerTime()+8000){
+                        if(expert){MatchScript.Siege(g,script);}else{MatchScript.Play(g,script);}
+                        blue=g.units[0].life;red=g.units[4].life;
+                        g.Step();monitor.Sample(g);
+                    }
+                    if(g.result==0 || g.units[4*(2-g.result)].life!=0){return;}
+                    int baseIndex=4*(2-g.result);
+                    int first=g.tick;int exposed=0;
+                    for(int j=1;j<=3;j++){
+                        int fallen=g.units[baseIndex+j].brokenAt;
+                        if(fallen<0){return;}
+                        if(fallen<first){first=fallen;}
+                        if(fallen>exposed){exposed=fallen;}
+                    }
+                    // Step resolves erosion before towers can fall on the same tick.
+                    int start=Math.Max(g.TideTime()/50,exposed/50+1);
+                    int pulses=Math.Max(0,g.tick/50-start+1);
+                    int prior=baseIndex==0?blue:red;
+                    int loss=g.CoreErosion();
+                    bool tideKill=pulses>0 && g.tick%50==0 && prior<=loss;
+                    int erosion=pulses*loss-(tideKill?loss-prior:0);
+                    int cap=g.units[baseIndex].cap;
+                    if(erosion>cap){return;}
+                    string crown=","+Convert.ToString(g.crownSpawn)+","+Convert.ToString(g.crownKill)+","+Convert.ToString(g.crownSide+1)+","+Convert.ToString(g.crownHits[0])+","+Convert.ToString(g.crownHits[1])+","+Convert.ToString(g.crownStrikes)+","+Convert.ToString(g.crownBotStrikes);
+                    Console.WriteLine(Convert.ToString(tempo)+","+Convert.ToString(size)+","+Convert.ToString(script)+","+Convert.ToString(g.tick/50)+","+Convert.ToString(g.result)+","+Convert.ToString(first)+","+Convert.ToString(exposed)+","+Convert.ToString(g.tick)+","+Convert.ToString(cap)+","+Convert.ToString(erosion)+","+(tideKill?"1":"0")+monitor.Summary()+crown);
+                }
+            }
+        }
+    }
+}

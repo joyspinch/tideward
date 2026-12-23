@@ -1,0 +1,51 @@
+using System;
+using System.IO;
+using Zan.Drawing;
+using Zan.Drawing.Imaging;
+
+// Compare the exact runtime cache entries to the uncompressed art, including
+// the three omitted directions and the four class-specific color schemes.
+public class SpriteChecks {
+    public static void Main(){
+        SpriteBank bank=new SpriteBank();
+        int count=0;int worst=0;
+        for(int side=0;side<2;side++){
+            for(int sprite=2;sprite<=10;sprite++){
+                if(sprite==6){continue;}
+                string file="client/assets/u"+Convert.ToString(side)+Convert.ToString(sprite)+".png";
+                using(ImageBuffer art=ImageBuffer.FromBytes(File.ReadAllBytes(file))){
+                    if(art.Width!=1280 || art.Height!=2048){throw new Exception(file);}
+                    for(int facing=0;facing<8;facing++){
+                        for(int pose=0;pose<5;pose++){
+                            string key=bank.Frame(side,sprite,pose,facing);
+                            using(ImageBuffer tile=ImageBuffer.FromImageKey(key)){
+                                if(tile.Width!=256 || tile.Height!=256 || bank.Frame(side,sprite,pose,facing)!=key){throw new Exception(key);}
+                                int error=0;int channels=0;
+                                for(int y=0;y<256;y++){
+                                    Span<int> src=new Span<int>(art.Pixels+(nint)((facing*256+y)*art.Stride+pose*1024),256);
+                                    Span<int> dst=new Span<int>(tile.Pixels+(nint)(y*tile.Stride),256);
+                                    for(int x=0;x<256;x++){
+                                        int a=src[x];int b=dst[x];
+                                        if((a>>24)!=(b>>24)){throw new Exception("Alpha mismatch "+key);}
+                                        if(((a>>24)&255)<192){continue;}
+                                        for(int shift=0;shift<=16;shift+=8){
+                                            error+=Math.Abs(((a>>shift)&255)-((b>>shift)&255));channels++;
+                                        }
+                                    }
+                                }
+                                if(channels==0 || error>channels*18){throw new Exception("Color mismatch "+key+" error="+Convert.ToString(error)+" channels="+Convert.ToString(channels));}
+                                worst=Math.Max(worst,error*100/channels);count++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if(bank.resident!=96 || ImageCodec.Width("mem:tide-pose-0")!=0){throw new Exception("Cache budget");}
+        string restored=bank.Frame(0,2,0,0);
+        if(ImageCodec.Width(restored)!=256 || bank.resident!=96){throw new Exception("Rebuild evicted frame");}
+        bank.Close();
+        if(ImageCodec.Width(restored)!=0 || bank.resident!=0){throw new Exception("Release cache");}
+        Console.WriteLine("Frames="+Convert.ToString(count)+" alpha mismatches=0 worst RGB MAE x100="+Convert.ToString(worst));
+    }
+}

@@ -1,0 +1,82 @@
+using System;
+
+// One candidate per event group. This is independent of rendering and of the audio device.
+public class CombatSound {
+    public string[] names=new string[]{"bow","sword","tide","blade","fork","gun","thorn","wood","steel","flesh","crush","stone","pierce","guard","shatter","rush","land","step","reload","crest","spray","blast","heal","cross","shield","pull","charge","finish","fall","coin","danger"};
+    // Towers, ordinary lane combat and siege carts have separate cooldowns.
+    public string[] key=new string[15];
+    public int[] gain=new int[15];
+    public int[] priority=new int[15];
+    public int[] pan=new int[15];
+    int[] until=new int[15];
+    int quietUntil;
+    public void Offer(int tick,int group,string name,int volume,int score,int gap){
+        this.At(tick,group,name,volume,score,gap,0);
+    }
+    public void At(int tick,int group,string name,int volume,int score,int gap,double offset){
+        if(volume<=0 || score<this.priority[group] || (score==this.priority[group] && volume<=this.gain[group])){return;}
+        if(this.gain[group]==0 && tick<this.until[group] && score<100){return;}
+        this.key[group]=name;this.gain[group]=volume;this.priority[group]=score;this.until[group]=tick+gap;
+        this.pan[group]=offset< -48?-1:(offset>48?1:0);
+    }
+    public void Warn(int tick,Ripple zone,int remaining){
+        if(zone.warned || remaining>18 || remaining<4 || tick<this.until[11]){return;}
+        this.Offer(tick,11,"danger",36,150,24);zone.warned=true;
+    }
+    public void TowerWarning(int tick){
+        if(tick>=this.until[11]){this.Offer(tick,11,"danger",34,146,22);}
+    }
+    // Give the strongest instance first claim on the mix, even when a distant
+    // version of the same sound was queued earlier in this update.
+    public void Balance(int tick){
+        for(int i=0;i<this.gain.Length;i++){
+            if(this.gain[i]==0){continue;}
+            for(int j=0;j<i;j++){
+                if(this.gain[j]==0 || this.key[i]!=this.key[j]){continue;}
+                if(this.gain[i]>this.gain[j] || (this.gain[i]==this.gain[j] && this.priority[i]>this.priority[j])){this.gain[j]=0;}
+                else{this.gain[i]=0;}
+            }
+        }
+        int critical=0;int other=0;
+        for(int i=0;i<this.gain.Length;i++){
+            if(this.priority[i]>=125){critical+=this.gain[i];}
+        }
+        if(critical>0){this.quietUntil=tick+9;}
+        if(tick<this.quietUntil){
+            int scale=100-(this.quietUntil-tick)*8;
+            this.gain[6]=this.gain[6]*scale/100;
+            this.gain[13]=this.gain[13]*scale/100;
+            this.gain[14]=this.gain[14]*scale/100;
+            if(this.key[5]=="step"){this.gain[5]=this.gain[5]*scale/100;}
+        }
+        for(int i=0;i<this.gain.Length;i++){if(this.priority[i]<125){other+=this.gain[i];}}
+        if(critical+other<=120){return;}
+        int reserved=Math.Min(critical,other>0?90:120);
+        for(int i=0;i<this.gain.Length;i++){
+            if(this.gain[i]==0){continue;}
+            this.gain[i]=this.priority[i]>=125?this.gain[i]*reserved/critical:this.gain[i]*(120-reserved)/other;
+        }
+    }
+    public void Clear(){for(int i=0;i<this.gain.Length;i++){this.gain[i]=0;this.priority[i]=0;}}
+    public string Skill(int style,int slot){
+        if(slot==2){return "rush";}
+        if(slot==1){return style==5?"reload":(style==6 || style==2?"heal":(style==3?"rush":"shield"));}
+        if(slot==3){return style==5?"gun":(style==3?"charge":(style==6?"heal":"crest"));}
+        if(style==3){return "cross";}
+        return this.names[style];
+    }
+    public void Contact(int tick,Fighter me,Fighter a,Fighter b,bool heavy,bool lethal,int damage,int block){
+        bool personal=a==me || b==me;bool broke=block>0 && b.barrier==0;
+        int style=a.role==2?a.style:-1;
+        string name=b.role<2 || b.role==5?"stone":(b.role==2 && (b.style==1 || b.style==4)?"steel":(style==0?"wood":(style==3 || style==4?"pierce":"flesh")));
+        if(block>0){name=broke?"shatter":"guard";}
+        if(!personal){
+            int distance=(int)me.Distance(b.x,b.y);
+            if(distance<390){this.At(tick,6,name,15-distance/29,broke?70:(heavy?44:20),6,b.x-me.x);}return;
+        }
+        int volume=b.role>=3 && a==me?23:(a.role>=3 && b==me?19:42);
+        this.At(tick,b==me?3:2,name,broke?56:volume,broke?130:(lethal?108:(heavy?85:(block>0?65:volume))),3,b.x-me.x);
+        if(heavy && damage>0){this.At(tick,7,"crush",37,85,5,b.x-me.x);}
+        if(lethal && b.role==2){this.Offer(tick,8,b==me?"fall":"finish",58,145,8);}
+    }
+}

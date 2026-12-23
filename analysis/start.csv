@@ -1,0 +1,5 @@
+run,version,entry_first_ms,entry_again_ms,first_callback_ms,repeat_callback_ms
+wait-a1,previous,187,32,148,21
+wait-b1,current,172,31,147,22
+wait-a2,previous,187,31,163,21
+wait-b2,current,156,15,141,20

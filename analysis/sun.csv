@@ -1,0 +1,12 @@
+run,version,scenario,callbacks,elapsed_ms,hz,median_ms,p95_ms,p99_ms,max_ms,over_33ms,at_least_350ms,shadow_frames,camera_corners,first_5v5_interval_ms,enter_first_ms,enter_again_ms,first_3v3_interval_ms,repeat_3v3_interval_ms
+a1,previous,full,823,19988,41.17,24,34,36,46,42,0,823,0,147,828,156,796,16
+a2,previous,full,802,19988,40.12,24.0,33,37,41,26,0,802,0,145,547,47,275,13
+a3,previous,full,801,19997,40.06,24,34,37,40,44,0,801,0,140,563,141,520,4
+a4,previous,pan,919,19986,45.98,21,28,32,36,4,0,919,15,141,,,,
+a5,previous,drag,893,19993,44.67,22,30,33,39,7,0,893,15,133,,,,
+b1,current,full,1130,19998,56.51,17.0,23,27,32,0,0,1130,0,108,938,31,766,15
+check,previous,full,832,20001,41.6,23.0,32,36,53,17,0,832,0,146,782,31,654,22
+b2,current,full,988,20003,49.39,18.0,30,37,55,16,0,988,0,137,875,78,724,23
+b3,current,full,982,19988,49.13,17.0,33,38,70,31,0,982,0,101,781,31,693,22
+b4,current,pan,1135,20008,56.73,17,27,34,55,13,0,1135,15,147,,,,
+b5,current,drag,1215,20015,60.7,17,23,29,35,5,0,1215,15,139,,,,

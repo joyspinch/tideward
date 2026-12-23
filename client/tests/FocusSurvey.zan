@@ -1,0 +1,29 @@
+using System;
+// Same two marksmen, opposing target and cooldown across both builds.
+// Freeze the target to isolate spacing from aim prediction and spell use.
+public class FocusSurvey {
+    public static int Run(){
+        int errors=0;
+        for(int i=0;i<8;i++){
+            int[] picks=new int[10];picks[1]=6;picks[2]=1;
+            Battle g=new Battle(1,3,1,4,picks);g.difficulty=1;g.Stop();g.pearl=600;
+            Fighter a=g.Hero(0,1);Fighter b=g.Hero(0,2);Fighter v=g.Hero(1,0);
+            v.x=2400;v.y=2272;v.cast=500;g.me.x=2200;g.me.y=2360;
+            double dx=Math.Cos(i*0.785398);double dy=Math.Sin(i*0.785398);
+            a.x=v.x+103*dx+32*dy;a.y=v.y+103*dy-32*dx;
+            b.x=v.x+103*dx-32*dy;b.y=v.y+103*dy+32*dx;
+            a.spell=500;b.spell=500;a.reload=22;b.reload=22;
+            g.MarkHero(v);int fired=0;int exposed=0;int lost=0;
+            for(int t=1;t<=22;t++){
+                g.Step();
+                if(v.Distance(a.x,a.y)<=v.reach){exposed++;}
+                if(v.Distance(b.x,b.y)<=v.reach){exposed++;}
+                if(v.Distance(a.x,a.y)>a.reach || v.Distance(b.x,b.y)>b.reach){lost++;}
+                if(a.swing>7 && b.swing>7 && fired==0){fired=t;}
+            }
+            if(fired!=22 || lost!=0 || exposed>=22 || a.Distance(b.x,b.y)<100 || !a.joining || !b.joining){errors++;}
+            Console.WriteLine(Convert.ToString(i)+","+Convert.ToString((int)a.Distance(b.x,b.y))+","+Convert.ToString(exposed)+","+Convert.ToString(fired)+","+Convert.ToString(lost));
+        }
+        return errors;
+    }
+}

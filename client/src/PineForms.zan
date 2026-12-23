@@ -1,0 +1,86 @@
+using System;
+using Zan.Game.Render3D;
+
+// Split the two planes of a spray along the midrib. Each tooth grows from
+// the edge of one plane so its tip follows the parent branch in the wind.
+public class PineForms {
+    int seed;
+    double Noise(){this.seed=(this.seed*25173+13849)%65536;return this.seed/65536.0;}
+    void Wood(Mesh3D m,double x,double y,double z,double r,double top,double radius){
+        for(int i=0;i<=9;i++){
+            double a=i*6.2831853/9;double dx=Math.Sin(a);double dz=Math.Cos(a);
+            double ny=(r-radius+dx*x+dz*z)/(top-y);double inv=1/Math.Sqrt(1+ny*ny);
+            double tone=0.83+0.16*Math.Cos(a*4);
+            for(int j=0;j<2;j++){
+                double w=j==0?r:radius;double v=tone*(j==0?0.48:1.0);
+                int n=m.VertexC((float)(dx*w+(j==0?x:0)),(float)(j==0?y:top),(float)(dz*w+(j==0?z:0)),
+                    (float)(dx*inv),(float)(ny*inv),(float)(dz*inv),0,0,(float)(0.31*v),(float)(0.21*v),(float)(0.16*v),1);
+                if(i>0 && j==1){m.Quad(n-3,n-1,n,n-2);}
+            }
+        }
+    }
+    void Spray(Mesh3D m,double x,double h,double z,double angle,double span,double drop,double w,double tone,int kind,int steps){
+        double dx=Math.Sin(angle);double dz=Math.Cos(angle);
+        double slope=drop/span;double inv=1/Math.Sqrt(1.16+slope*slope);
+        for(int s=-1;s<=1;s+=2){
+            float nx=(float)((dx*slope+s*dz*0.4)*inv);float nz=(float)((dz*slope-s*dx*0.4)*inv);
+            for(int i=0;i<=steps;i++){
+                double t=i*1.0/steps;
+                double wide=w*(0.025+Math.Sin(0.38+t*2.76));
+                double notch=0.86+0.28*this.Noise();
+                for(int j=0;j<3;j++){
+                    if(i==0 && j==2){continue;}
+                    double d=span*(j==2?t+(i==steps?0.048:0.14):t);
+                    double b=j==0?0:(j==1?wide*0.44:w*notch*(i==steps?0.23:1.64-0.72*t));
+                    double y=h-d*slope+span*0.085*Math.Sin(t*3.14159)-b*0.4;
+                    double v=tone*(0.62+0.63*t)*(j==0?1.04:(j==1?0.74:1.13));
+                    double sun=Math.Max(0.0,tone-0.83)*t;
+                    int n=m.VertexC((float)(x+dx*d+s*dz*b),(float)y,(float)(z+dz*d-s*dx*b),nx,(float)inv,nz,0,0,
+                        (float)(v*(0.076+0.112*sun+0.04*t)),(float)(v*(0.31+0.067*t+0.024*sun)),(float)(v*(0.274+0.023*kind-0.016*t)),1);
+                    if(j==2){
+                        int p=i==1?n-4:n-5;
+                        if(s>0){m.Quad(p,n-2,n-1,p+1);m.Triangle(p+1,n-1,n);}
+                        else{m.Quad(p,p+1,n-1,n-2);m.Triangle(p+1,n,n-1);}
+                    }
+                }
+            }
+        }
+    }
+    public Mesh3D Tree(int kind,bool shadow){
+        this.seed=703+kind*312;
+        Mesh3D m=new Mesh3D();this.Wood(m,0,-19,0,11,217,0.7);
+        for(int i=0;i<7;i++){
+            double a=i*2.693+kind;double r=19+Math.Cos(a*5)*7;
+            this.Wood(m,Math.Sin(a)*r,-7,Math.Cos(a)*r,4,25,6);
+        }
+        for(int ring=0;ring<10;ring++){
+            double h=74+ring*16.1;
+            double spread=(78-ring*7.3)*(1-kind*0.085);
+            int count=ring<6?8:5;
+            for(int k=0;k<count;k++){
+                double a=k*6.283185/count+ring*2.41+this.Noise()*0.37;
+                double dx=Math.Sin(a);double dz=Math.Cos(a);
+                double reach=spread*(0.8+this.Noise()*0.38);
+                double drop=reach*(0.30+0.15*this.Noise())+14+this.Noise()*12;
+                double tone=(0.74+this.Noise()*0.4)*(0.78+ring*0.055)*(1.02-dx*0.19+dz*0.09);
+                if(shadow){
+                    int p=m.VertexC(0,(float)h,0,0,1,0,0,0,1,1,1,1);
+                    for(int s=-1;s<=1;s+=2){
+                        m.VertexC((float)((dx+s*dz*0.27)*reach),(float)(h-drop),(float)((dz-s*dx*0.27)*reach),0,1,0,0,0,1,1,1,1);
+                    }
+                    m.Triangle(p,p+1,p+2);
+                }else{this.Spray(m,0,h,0,a,reach,drop,reach*0.24,tone,kind,5);}
+                for(int j=0;j<3;j++){
+                    double t=0.12+j*0.226;
+                    for(int s=-1;s<=1;s+=2){
+                        double yaw=a+s*(0.91-j*0.095+this.Noise()*0.29);
+                        double size=reach*(0.68-j*0.14)*(0.85+0.32*this.Noise());
+                        double shade=tone*(0.74+this.Noise()*0.51);
+                        if(!shadow){this.Spray(m,dx*reach*t,h-t*drop+3,dz*reach*t,yaw,size,drop*(0.63-j*0.124),size*0.235,shade,kind,3);}
+                    }
+                }
+            }
+        }
+        return m;
+    }
+}

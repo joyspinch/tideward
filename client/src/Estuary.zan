@@ -1,0 +1,191 @@
+using System;
+using System.IO;
+using Zan.Drawing;
+using Zan.Drawing.Imaging;
+using Zan.Gui;
+using Zan.Game.Graphics;
+using Zan.Game.Kit;
+using Zan.Game.Render3D;
+
+public class Estuary {
+    public bool gpu;
+    int[] surface=new int[30];
+    int plaza;
+    int road;
+    int bases;
+    string blocks;
+    string dais;
+    string stone;
+    Mesh3D Plaza(){
+        Mesh3D m=new Mesh3D();
+        m.Vertex(2176,0.5f,2048,0,1,0,0,0);m.Vertex(2176,0.5f,2496,0,1,0,0,1);
+        m.Vertex(2624,0.5f,2496,0,1,0,1,1);m.Vertex(2624,0.5f,2048,0,1,0,1,0);
+        m.Quad(0,1,2,3);return m;
+    }
+    string[] albedo=new string[30];
+    public Mat4 view;
+    float[] key=new float[]{-0.6f,0.8f,0.32f};
+    float[] direct=new float[]{0.404f,0.347f,0.278f};
+    float[] shade=new float[]{0.645f,0.694f,0.755f};
+    float[] flat=new float[]{1f,1f,1f};
+    float[] none=new float[0];
+    public Banks banks=new Banks();
+    public Pines trees=new Pines();
+    Verge verge=new Verge();
+    River water=new River();
+    // All patches share the same height and normal samples along their edges.
+    Mesh3D Terrain(int tile,double[] hills,double[] shade){
+        Mesh3D mesh=new Mesh3D();int col=tile%6*40;int row=tile/6*48;
+        for(int j=row;j<=row+48;j++){
+            for(int i=col;i<=col+40;i++){
+                int k=j*241+i;int x=i*20;int z=j*20;double h=hills[k];
+                double nx=0;double nz=0;
+                if(h>1 && i>0 && j>0 && i<240 && j<240){
+                    double normalGain=Math.Min(1.0,h/18)/59;
+                    nx=(hills[k-1]-hills[k+1])*normalGain;nz=(hills[k-241]-hills[k+241])*normalGain;
+                }
+                double inv=1/Math.Sqrt(1+nx*nx+nz*nz);
+                // Project atlas landmarks onto the displaced ridge so paths stay aligned.
+                float gain=(float)(1-shade[k]);
+                int n=mesh.VertexC((float)x,(float)h,(float)z,(float)(nx*inv),(float)inv,(float)(nz*inv),(float)(((i-col)*17+16)/712.0),(float)(((j-row)*12.75-h*0.882*0.6375+64)/692.0),gain,gain,gain,1);
+                if(i>col && j>row){mesh.Quad(n-42,n-1,n,n-41);}
+            }
+        }
+        return mesh;
+    }
+    public Mat4 Lens(Canvas c,Camera cam,int ox,int oy,bool portrait){
+        float slope=portrait?0.309017f:0.75f;float forward=portrait?0.9510565f:0.66143783f;
+        float w=(float)c.Width();float h=(float)c.Height();
+        float rx=(float)(CDraw.MapW(1280)*cam.zoom/640.0)/w;
+        float ry=(float)(CDraw.MapW(720)*cam.zoom/360.0)/h;
+        float mx=2f*CDraw.MapX(ox+640)/w-1f;float my=1f-2f*CDraw.MapY(oy+360)/h;
+        Mat4 m=Mat4.Identity();
+        m.M13=(float)(-slope*cam.zoom/1950);m.M14=(float)(-forward*cam.zoom/1950);
+        m.M0=rx;m.M1=mx*m.M13;m.M2=mx*m.M14;m.M3=mx;
+        m.M5=ry*forward+my*m.M13;m.M6=-ry*slope+my*m.M14;m.M7=my;
+        m.M9=-0.0008f*slope;m.M10=-0.0008f*forward;
+        return Mat4.Mul(m,Mat4.Translate((float)(-cam.x),0,(float)(-cam.y)));
+    }
+    static string PathFor(int tile){return "assets/reef"+Convert.ToString(tile)+".webp";}
+    // Decode embedded files on the SDK image worker. Use the same file keys
+    // for the GL cache. A draw racing the worker resolves the file synchronously.
+    public static void Prefetch(){
+        string[] materials=new string[]{"filigree.png","surfaces.png","causeway.webp","dais.webp","mantles.webp","eyes.webp","meadow.webp","loam.webp"};
+        for(int i=0;i<materials.Length;i++){ImageCodec.PrefetchAsync("assets/"+materials[i]);}
+        for(int j=0;j<30;j++){
+            if(j==9){ImageCodec.PrefetchAsync("assets/roundel.webp");}
+            ImageCodec.PrefetchAsync(Estuary.PathFor(Estuary.TileIndex(j)));
+        }
+    }
+    static int TileIndex(int slot){
+        return slot<9?24-slot/3*6+slot%3:(slot<18?27-(slot-9)/3*6+(slot-9)%3:slot-18);
+    }
+    string flatMap="";
+    // The software renderer still samples a single continuous image. Remove
+    // gutters before combining tiles, so viewport scaling never rounds a seam.
+    public string SoftwareMap(){
+        if(this.flatMap!=""){return this.flatMap;}
+        string key="mem:tide-map";
+        using(ImageBuffer image=new ImageBuffer(4080,3060)){
+            for(int i=0;i<30;i++){
+                using(ImageBuffer patch=ImageBuffer.FromBytes(File.ReadAllBytes(Estuary.PathFor(i)))){
+                    if(patch.Width!=712 || patch.Height!=692){throw new Exception("Invalid terrain tile");}
+                    using(ImageBuffer center=patch.Crop(16,64,680,612)){image.Blit(center,i%6*680,i/6*612,false);}
+                }
+            }
+            if(!image.RegisterAsImageKey(key)){throw new Exception(key);}
+        }
+        this.flatMap=key;return key;
+    }
+    double[] heights;
+    double[] shadows;
+    int phase;
+    int warmTile;
+    int warmMaterial;
+    void LoadStep(Canvas c,Valley map){
+        int n=this.phase++;
+        if(n==0){this.banks.Prepare(c,map);}
+        if(n==1){this.heights=RidgeForms.Heights(map);this.shadows=new double[58081];}
+        if(n==2){this.water.Load(c,this.heights);}
+        if(n==3){this.banks.Uplift(c,map,this.heights,this.shadows);}
+        if(n==4){this.verge.Load(c,this.heights,this.shadows,map,this.trees,this.banks.ridge);}
+        if(n==5){this.blocks="assets/causeway.webp";this.road=c.MeshUpload(new Paving().Roads(map));}
+        if(n==6){this.dais="assets/dais.webp";this.bases=c.MeshUpload(new Paving().Towers(map));}
+        if(n==7){this.stone="assets/roundel.webp";this.plaza=c.MeshUpload(this.Plaza());}
+    }
+    int[] visible=new int[30];
+    int shown;
+    int built;
+    void BuildTile(Canvas c,int tile){
+        if(this.surface[tile]>0){return;}
+        this.surface[tile]=c.MeshUpload(this.Terrain(tile,this.heights,this.shadows));
+        if(this.surface[tile]<=0){return;}
+        this.verge.Tile(c,tile,this.heights,this.shadows);
+        this.built++;if(this.built==30){this.heights=null;this.shadows=null;}
+    }
+    int DrawPatch(Canvas c,int tile,Mat4 view){
+        if(this.albedo[tile]==null){this.albedo[tile]=Estuary.PathFor(tile);}
+        return SunPass.Draw(c,this.surface[tile],view,this.albedo[tile]);
+    }
+    // Upload one patch before painting the lobby. Start at the southwest base.
+    // The translated mesh falls entirely outside the clip volume.
+    public bool Warm(Canvas c,Valley map){
+        if(this.phase<8){this.LoadStep(c,map);return false;}
+        if(this.warmMaterial<3){
+            Mat4 outside=Mat4.Translate(10000,0,0);
+            c.BeginFrame3D();
+            if(this.warmMaterial==0){c.DrawMesh3D(this.road,outside,-1,this.blocks);}
+            if(this.warmMaterial==1){c.DrawMesh3D(this.bases,outside,-1,this.dais);}
+            // The 2048px roundel is first seen mid-pan. Prepare its mip chain
+            // here, independently of the terrain tiles and the actor atlas.
+            if(this.warmMaterial==2){c.DrawMesh3D(this.plaza,outside,-1,this.stone);}
+            c.EndFrame3D();this.warmMaterial++;return false;
+        }
+        if(this.warmTile>=30){return true;}
+        // Fill the 3 × 3 area around the spawn first, then the rest of the map.
+        int tile=Estuary.TileIndex(this.warmTile++);
+        this.BuildTile(c,tile);
+        if(this.albedo[tile]==null){
+            Mat4 outside=Mat4.Translate(10000,0,0);
+            c.BeginFrame3D();this.DrawPatch(c,tile,outside);
+            if(this.warmTile==1){this.visible[0]=tile;this.verge.Draw(c,outside,this.visible,1);}
+            c.EndFrame3D();
+        }
+        return this.warmTile==30;
+    }
+    public void Prepare(Canvas c,Camera cam,Battle g,double blend){
+        while(this.phase<8){this.LoadStep(c,g.valley);}
+        this.shown=0;
+        for(int i=0;i<30;i++){
+            double dx=i%6*800+400-cam.x;double dz=i/6*960+480-cam.y;
+            // Far-side perspective widening and raised ridges at the near edge.
+            if(Math.Abs(dx)>400+810/cam.zoom || dz< -510-610/cam.zoom || dz>590+450/cam.zoom){continue;}
+            this.visible[this.shown++]=i;this.BuildTile(c,i);
+        }
+        this.trees.Pose(cam,g.tick-1+blend);
+    }
+    public bool Ground(Canvas c,Camera cam,int ox,int oy,Battle g,bool sunlit,int[] order,int count,double blend){
+        if(!this.gpu){return false;}
+        this.view=this.Lens(c,cam,ox,oy,false);
+        c.BeginFrame3D();c.SetCull3D(0);c.SetLights3D(this.none,this.none,this.flat);
+        if(sunlit){c.SetLights3D(this.key,this.direct,this.shade);}
+        c.SetMaterial3D(0,1,0,0,0);
+        int ok=1;
+        for(int i=0;i<this.shown;i++){
+            if(this.DrawPatch(c,this.visible[i],this.view)<=0){ok=0;}
+        }
+        c.SetBlend3D(true,false);
+        this.verge.Draw(c,this.view,this.visible,this.shown);
+        if(this.road>0){SunPass.Draw(c,this.road,this.view,this.blocks);}
+        if(this.bases>0){c.DrawMesh3DEx(this.bases,this.view,Mat4.Identity(),-1,this.dais);}
+        if(this.plaza>0 && Math.Abs(cam.x-2400)<224+780/cam.zoom && Math.Abs(cam.y-2272)<224+620/cam.zoom){
+            c.DrawMesh3DEx(this.plaza,this.view,Mat4.Identity(),-1,this.stone);
+        }
+        c.SetBlend3D(false,true);c.SetLights3D(this.none,this.none,this.flat);
+        if(ok>0){this.water.Draw(c,this.view,cam,g,order,count,blend);}
+        if(sunlit){c.SetLights3D(this.key,this.direct,this.shade);}
+        this.banks.Draw(c,cam,this.view,false);
+        c.SetLights3D(this.none,this.none,this.flat);c.EndFrame3D();
+        this.gpu=ok>0;cam.perspective=this.gpu;return this.gpu;
+    }
+}
