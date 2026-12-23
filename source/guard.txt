@@ -1,0 +1,8 @@
+Using this very character as design reference, create a precisely aligned game SPRITE SHEET, 5 rows x 5 columns, 25 separate full body sprites on PURE WHITE. Same heavily armored horned knight with huge gilded axe and gold edged blue shield in all cells. High fidelity smooth non pixelated painted 3D pre-rendered MOBA character models. Overhead isometric camera 52 degrees down throughout, view from above. All poses from head to toe, full weapons. Preserve the character costume and size. EACH ROW IS A DIFFERENT VIEW DIRECTION. Each COLUMN is a different pose of a walk / attack cycle.
+Row 1: FACING NORTH, back view, directly AWAY from us, see the BACK.
+Row 2: FACING NORTHEAST, seen from behind at 3/4 angle, walking away toward upper right.
+Row 3: FACING EAST, side profile facing RIGHT.
+Row 4: FACING SOUTHEAST, three quarter front view facing lower right.
+Row 5: FACING SOUTH, front view, coming straight TOWARD us.
+Columns left to right: 1. idle ready. 2. running, left leg forward. 3. running, right leg forward. 4. preparing attack, bringing axe up to swing. 5. striking forward along facing direction, swinging the axe far forward.
+Perfectly aligned clean 5x5 grid, equal spacing both directions, identical scale, white margins and clear white space between all figures, each figure is centered in its own 20 percent by 20 percent square. Plain solid pure white everywhere outside each character silhouette, NO shadows, no ground, no trails, no gridlines, no captions, no text or watermark. No missing cells. All figures isolated.
